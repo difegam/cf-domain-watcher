@@ -52,3 +52,12 @@ class TestOptionalSettings:
 
     def test_heartbeat_defaults_to_weekly(self):
         assert Settings(_env_file=None).heartbeat_interval == 604800
+
+    def test_empty_values_count_as_unset(self, monkeypatch):
+        monkeypatch.setenv("CFDW_CF_API_TOKEN", "")
+        monkeypatch.setenv("CFDW_MAX_PRICE", "")
+        monkeypatch.setenv("CFDW_SMTP_PORT", "")
+        s = Settings(_env_file=None)
+        assert s.cf_api_token is None
+        assert s.max_price is None
+        assert s.smtp_port == 587

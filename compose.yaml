@@ -2,6 +2,7 @@ services:
   watcher:
     build: .
     env_file: .env
-    command: ["watch", "${CFDW_DOMAIN:?set CFDW_DOMAIN in .env}"]
+    # CFDW_MODE: "monitor" (alerts only, no Cloudflare needed) or "watch" (alerts + buy).
+    command: ["${CFDW_MODE:-monitor}", "${CFDW_DOMAIN:?set CFDW_DOMAIN in .env}"]
     restart: unless-stopped
     init: true

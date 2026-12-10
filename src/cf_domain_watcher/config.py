@@ -14,7 +14,9 @@ __all__: list[str] = ["Settings", "normalize_domain"]
 class Settings(BaseSettings):
     """Configuration for the watcher and the ``info`` command."""
 
-    model_config = SettingsConfigDict(env_prefix="CFDW_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="CFDW_", env_file=".env", env_ignore_empty=True, extra="ignore"
+    )
 
     cf_api_token: SecretStr | None = Field(
         default=None, description="Cloudflare API token (Registrar Domains Admin)."

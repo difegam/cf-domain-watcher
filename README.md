@@ -1,14 +1,33 @@
 # cf-domain-watcher
 
-Watch a domain and register it with your Cloudflare account the moment it becomes available, never
-paying more than a limit you set. Works for any domain the
-[Cloudflare Registrar API](https://developers.cloudflare.com/api/registrar/registrations/) supports.
+Monitor domains in the registry (RDAP, with WHOIS fallback) and get an email, webhook or both the
+moment one drops. Optionally, register it with your Cloudflare account as soon as it's available,
+never paying more than a limit you set.
 
-- `info` shows the registry status (RDAP: status, expiry, registrar) and Cloudflare's availability,
-  tier and price, plus what the watcher would decide.
-- `watch` runs until each domain is bought, or a purchase fails or needs your action. It buys only
-  when Cloudflare says the domain is `registrable`, the tier is `standard`, the currency matches and
-  the first-year price is at or under `CFDW_MAX_PRICE`.
+- `monitor` checks the registry on a schedule and alerts you on every change: pending delete (with
+  an estimated drop date), **dropped**, re-registered, and any other status change. It needs no
+  Cloudflare account and never buys anything.
+- `watch` does the same and also buys through the
+  [Cloudflare Registrar API](https://developers.cloudflare.com/api/registrar/registrations/). It buys
+  only when Cloudflare says the domain is `registrable`, the tier is `standard`, the currency matches
+  and the first-year price is at or under `CFDW_MAX_PRICE`. It runs until each domain is bought, or
+  a purchase fails or needs your action.
+- `info` shows the registry status (status, expiry, registrar, and whether RDAP or WHOIS answered)
+  and, if Cloudflare is configured, its availability, tier, price and the buy decision.
+
+## Quick start: monitor only
+
+No Cloudflare account needed. Set up one alert channel (see [Alerts](#alerts)), then:
+
+```bash
+uv sync
+uv run cf-domain-watcher info example.com
+CFDW_RESEND_API_KEY=re_... CFDW_EMAIL_FROM=onboarding@resend.dev CFDW_EMAIL_TO=you@example.org \
+  uv run cf-domain-watcher monitor example.com
+```
+
+You get a "watcher started" message right away, then alerts only when something changes, plus a
+weekly "still watching" message so you know it's alive.
 
 ## How long will this take?
 
@@ -20,7 +39,7 @@ An expired `.com` is not released straight away:
 | Auto-renew grace (registrar may renew or auction it) | 0–45 days | 1 h |
 | Redemption (old owner can still restore it) | 30 days | 1 h |
 | Pending delete | 5 days | 30 s |
-| Released / not in registry | — | 30 s |
+| Dropped / not in registry | — | 30 s with `watch`, 1 h with `monitor` |
 
 So expect a release roughly 65–80 days after expiry, if the registrar doesn't renew or auction it
 first. Professional drop-catch services (DropCatch, SnapNames, NameJet) race for good names at
@@ -112,33 +131,80 @@ Sources: [Create API token](https://developers.cloudflare.com/fundamentals/api/g
 [Create Registration reference](https://developers.cloudflare.com/api/resources/registrar/subresources/registrations/methods/create/),
 [Find account and zone IDs](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/).
 
+## How the registry is checked
+
+- **RDAP first.** The RDAP server for each TLD comes from IANA's
+  [bootstrap file](https://data.iana.org/rdap/dns.json), and the tool asks that server directly. A
+  "not found" (HTTP 404) there means the domain isn't registered. (The `rdap.org` redirector isn't
+  used because it also answers 404 for TLDs that have no RDAP server, such as `.de`.)
+- **WHOIS fallback.** TLDs without RDAP (many ccTLDs, such as `.de` and `.es`) are queried over
+  WHOIS on port 43, using the server that `whois.iana.org` names. Only clear "not registered"
+  answers (`No match for`, `Status: free`, `NOT FOUND`, …) count as free. Anything unrecognised,
+  such as a rate-limit message, is treated as an error and retried, never as "free". WHOIS servers
+  rate-limit, so keep `CFDW_FAST_INTERVAL` at 60 or more for those TLDs.
+- **Drop confirmation.** When RDAP says a registered domain is gone, WHOIS is asked for a second
+  opinion before the **DROPPED** alert goes out. If WHOIS still shows it registered, the tool waits
+  for the next check. If WHOIS can't answer, the alert is sent and says so.
+
+## Alerts
+
+| Event | Subject | Urgent |
+| --- | --- | --- |
+| Started | `watcher started` (domains, mode, intervals) | |
+| Weekly | `still watching` (each domain's status) | |
+| Status change | `<domain>: registry status` | |
+| Pending delete | `PENDING DELETE: <domain> drops around <date>` (last change + 5 days) | yes |
+| Dropped | `DROPPED: <domain> is available to register` | yes |
+| Not registered at start | `<domain> is not registered` | |
+| Re-registered | `<domain> was registered` | |
+| `watch` only | buy decision changes (`BUY`, `OVER_LIMIT`, …), `bought`, `registration failed`, `action required` | outcomes |
+
+Urgent alerts get `[URGENT]` in the email subject and `Priority: urgent` on ntfy. Every alert also
+goes to the log (stderr). Use any combination of channels:
+
+- **Webhook** (`CFDW_NOTIFY_URL`): the format follows the URL. `hooks.slack.com` gets Slack JSON,
+  `discord.com` gets Discord JSON, and anything else (for example `https://ntfy.sh/<secret-topic>`)
+  gets plain text.
+- **Resend** (`CFDW_RESEND_API_KEY`, `CFDW_EMAIL_FROM`, `CFDW_EMAIL_TO`): create an API key at
+  [resend.com/api-keys](https://resend.com/api-keys). To try it, use
+  `onboarding@resend.dev` as the sender; it only delivers to your own Resend account address. To
+  send to anyone else, [verify a domain](https://resend.com/domains) and use an address on it.
+- **SMTP** (`CFDW_SMTP_*`, `CFDW_EMAIL_FROM`, `CFDW_EMAIL_TO`): any provider that supports STARTTLS
+  on port 587.
+
+`CFDW_EMAIL_TO` can list several addresses separated by commas.
+
 ## Configuration
 
 Copy `.env.example` to `.env` and fill it in. Every setting can also be an environment variable.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CFDW_CF_API_TOKEN` | required | Cloudflare API token |
-| `CFDW_CF_ACCOUNT_ID` | required | Cloudflare account ID |
-| `CFDW_MAX_PRICE` | required | Highest first-year price to pay |
+| `CFDW_CF_API_TOKEN` | — (`watch` needs it) | Cloudflare API token |
+| `CFDW_CF_ACCOUNT_ID` | — (`watch` needs it) | Cloudflare account ID |
+| `CFDW_MAX_PRICE` | — (`watch` needs it) | Highest first-year price to pay |
 | `CFDW_CURRENCY` | `USD` | Currency of the limit; other currencies are never bought |
 | `CFDW_DRY_RUN` | `true` | Report "would buy" instead of buying |
 | `CFDW_CF_SANDBOX` | `false` | Use Cloudflare's Registrar sandbox (no real purchases) |
 | `CFDW_YEARS` | `1` | Registration term |
 | `CFDW_AUTO_RENEW` | `true` | Auto-renew once bought |
 | `CFDW_SLOW_INTERVAL` / `CFDW_MEDIUM_INTERVAL` / `CFDW_FAST_INTERVAL` | `43200` / `3600` / `30` | Seconds between checks |
-| `CFDW_NOTIFY_URL` | — | URL that gets a plain-text POST, e.g. `https://ntfy.sh/<secret-topic>` (Slack/Discord webhooks need JSON and won't work) |
-| `CFDW_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM`, `_TO` | — | Email alerts over STARTTLS |
+| `CFDW_HEARTBEAT_INTERVAL` | `604800` | Seconds between "still watching" messages; `0` = off |
+| `CFDW_NOTIFY_URL` | — | ntfy, Slack or Discord webhook URL |
+| `CFDW_EMAIL_FROM`, `CFDW_EMAIL_TO` | — | Sender and comma-separated recipients (Resend and SMTP) |
+| `CFDW_RESEND_API_KEY` | — | Resend API key (`re_…`) |
+| `CFDW_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD` | — / `587` | SMTP server (STARTTLS) |
+| `CFDW_DOMAIN`, `CFDW_MODE` | — / `monitor` | Docker Compose only: domain and command |
 
-You get an alert when the registry status changes, when the buy decision changes (for example
-`OVER_LIMIT` or `BUY`), and when a purchase succeeds, fails or needs action. Logs go to stderr.
+Empty values in `.env` count as unset.
 
 ## Usage
 
 ```bash
 uv sync
 uv run cf-domain-watcher info example.com
-uv run cf-domain-watcher watch example.com              # dry run
+uv run cf-domain-watcher monitor example.com            # alerts only
+uv run cf-domain-watcher watch example.com              # alerts + dry-run buying
 uv run cf-domain-watcher watch example.com --no-dry-run --max-price 15   # armed
 ```
 
@@ -151,13 +217,15 @@ uv run cf-domain-watcher watch some-unused-name-123.com --sandbox --no-dry-run -
 ### Docker
 
 ```bash
-docker compose up -d --build          # watches CFDW_DOMAIN from .env
+docker compose up -d --build          # runs CFDW_MODE (default monitor) on CFDW_DOMAIN
 docker compose logs -f
 docker compose run --rm watcher info example.com
 ```
 
 Set `CFDW_DOMAIN` in `.env` to the domain to watch. To watch several, edit `command` in
-`compose.yaml`. To arm it, set `CFDW_DRY_RUN=false` in `.env` and run `docker compose up -d` again.
+`compose.yaml`. The default mode is `monitor`. To buy, set `CFDW_MODE=watch` plus the Cloudflare
+settings, check the dry-run alerts, then set `CFDW_DRY_RUN=false` and run `docker compose up -d`
+again.
 
 Restarts are safe. Cloudflare allows only one registration per domain, and a domain you already
 bought checks as unavailable. When every domain is finished (bought, failed or needing your action),
