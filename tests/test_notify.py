@@ -43,9 +43,9 @@ class TestNotifier:
             return httpx.Response(200)
 
         settings = settings_factory(notify_url="https://ntfy.sh/topic")
-        Notifier(settings, _http(handler)).send("bikefitting.com: bought", "for 9.77 USD")
+        Notifier(settings, _http(handler)).send("example.com: bought", "for 9.77 USD")
         assert str(seen[0].url) == "https://ntfy.sh/topic"
-        assert "bikefitting.com: bought" in seen[0].content.decode()
+        assert "example.com: bought" in seen[0].content.decode()
         assert "for 9.77 USD" in seen[0].content.decode()
 
     def test_smtp_sends_email(self, settings_factory, monkeypatch):

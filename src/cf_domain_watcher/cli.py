@@ -45,7 +45,7 @@ def info(*domains: str) -> int:
     Parameters
     ----------
     domains
-        Domains to look up, e.g. bikefitting.com.
+        Domains to look up, e.g. example.com.
     """
     names = _domain_names(domains)
     settings = _load_settings()
@@ -87,7 +87,7 @@ def watch(
     Parameters
     ----------
     domains
-        Domains to watch, e.g. bikefitting.com.
+        Domains to watch, e.g. example.com.
     max_price
         Override CFDW_MAX_PRICE.
     dry_run
@@ -154,7 +154,7 @@ def _domain_names(domains: tuple[str, ...]) -> list[str]:
         print(f"Invalid domain name: {e}", file=sys.stderr)
         return []
     if not names:
-        print("Give at least one domain, e.g. bikefitting.com", file=sys.stderr)
+        print("Give at least one domain, e.g. example.com", file=sys.stderr)
     return names
 
 

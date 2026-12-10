@@ -9,7 +9,7 @@ from cf_domain_watcher.rdap import RdapInfo
 from cf_domain_watcher.registrar import Availability, RegState
 from cf_domain_watcher.watcher import Watcher
 
-D = "bikefitting.com"
+D = "example.com"
 _PAST = datetime(2000, 1, 1, tzinfo=UTC)
 _FUTURE = datetime(2999, 1, 1, tzinfo=UTC)
 
@@ -19,7 +19,9 @@ def _api_error():
 
 
 def _info(*status, expires_at=_FUTURE):
-    return RdapInfo(domain=D, status=list(status), expires_at=expires_at, registrar="Key-Systems")
+    return RdapInfo(
+        domain=D, status=list(status), expires_at=expires_at, registrar="Example Registrar"
+    )
 
 
 def _available(price="9.77"):

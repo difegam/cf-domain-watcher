@@ -1,7 +1,7 @@
 # cf-domain-watcher
 
 Watch a domain and register it with your Cloudflare account the moment it becomes available, never
-paying more than a limit you set. Built for `bikefitting.com`, but works for any domain the
+paying more than a limit you set. Works for any domain the
 [Cloudflare Registrar API](https://developers.cloudflare.com/api/registrar/registrations/) supports.
 
 - `info` shows the registry status (RDAP: status, expiry, registrar) and Cloudflare's availability,
@@ -68,8 +68,8 @@ says account-owned tokens (`cfat_…`) don't support the Registrar API yet.
    The API reference calls this permission `Registrar Domains Admin`. **Read** can check
    availability but can't buy.
 6. Optional but recommended:
-   - **Token expiration:** a date after you expect the domain to drop. For a `.com` that expired on
-     2026-12-14, that's about March 2027.
+   - **Token expiration:** a date after you expect the domain to drop. For a `.com` that's about 80
+     days after its expiry date, which `info` shows.
    - **Client IP address filtering:** **Allow** only the public IP of the machine running the
      watcher.
 7. Select **Continue to summary**, check the **Summary** tab, then select **Create token**.
@@ -98,7 +98,7 @@ The watcher registers domains with these contacts and charges that payment metho
 ### 5. Smoke test
 
 ```bash
-uv run cf-domain-watcher info bikefitting.com
+uv run cf-domain-watcher info example.com
 uv run cf-domain-watcher watch some-unused-name-123.com --sandbox --no-dry-run --max-price 50
 ```
 
@@ -137,9 +137,9 @@ You get an alert when the registry status changes, when the buy decision changes
 
 ```bash
 uv sync
-uv run cf-domain-watcher info bikefitting.com
-uv run cf-domain-watcher watch bikefitting.com              # dry run
-uv run cf-domain-watcher watch bikefitting.com --no-dry-run --max-price 15   # armed
+uv run cf-domain-watcher info example.com
+uv run cf-domain-watcher watch example.com              # dry run
+uv run cf-domain-watcher watch example.com --no-dry-run --max-price 15   # armed
 ```
 
 Test the whole purchase flow safely against the sandbox:
@@ -151,12 +151,13 @@ uv run cf-domain-watcher watch some-unused-name-123.com --sandbox --no-dry-run -
 ### Docker
 
 ```bash
-docker compose up -d --build          # watches bikefitting.com (see compose.yaml)
+docker compose up -d --build          # watches CFDW_DOMAIN from .env
 docker compose logs -f
-docker compose run --rm watcher info bikefitting.com
+docker compose run --rm watcher info example.com
 ```
 
-To arm it, set `CFDW_DRY_RUN=false` in `.env` and run `docker compose up -d` again.
+Set `CFDW_DOMAIN` in `.env` to the domain to watch. To watch several, edit `command` in
+`compose.yaml`. To arm it, set `CFDW_DRY_RUN=false` in `.env` and run `docker compose up -d` again.
 
 Restarts are safe. Cloudflare allows only one registration per domain, and a domain you already
 bought checks as unavailable. When every domain is finished (bought, failed or needing your action),

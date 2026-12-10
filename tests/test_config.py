@@ -23,7 +23,7 @@ class TestNormalizeDomain:
     @pytest.mark.parametrize(
         ("raw", "expected"),
         [
-            (" BikeFitting.COM. ", "bikefitting.com"),
+            (" Example.COM. ", "example.com"),
             ("a.io", "a.io"),
             ("Bücher.de", "xn--bcher-kva.de"),
         ],

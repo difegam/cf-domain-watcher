@@ -3,9 +3,7 @@ name = "cf-domain-watcher"
 version = "0.1.0"
 description = "Watch a domain and register it through the Cloudflare Registrar API when it becomes available"
 readme = "README.md"
-authors = [
-    { name = "Diego Gamboa", email = "difegam3@gmail.com" }
-]
+authors = [{ name = "Diego Gamboa", email = "difegam3@gmail.com" }]
 requires-python = ">=3.14"
 dependencies = [
     "cloudflare>=5.11.0",
@@ -17,16 +15,14 @@ dependencies = [
 
 [project.scripts]
 cf-domain-watcher = "cf_domain_watcher.cli:main"
+cfdw = "cf_domain_watcher.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
-dev = [
-    "pytest>=9.2.0",
-    "ruff>=0.17.7",
-]
+dev = ["pytest>=9.2.0", "ruff>=0.17.7"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

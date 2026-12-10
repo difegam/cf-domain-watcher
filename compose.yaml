@@ -2,6 +2,6 @@ services:
   watcher:
     build: .
     env_file: .env
-    command: ["watch", "bikefitting.com"]
+    command: ["watch", "${CFDW_DOMAIN:?set CFDW_DOMAIN in .env}"]
     restart: unless-stopped
     init: true

@@ -39,12 +39,12 @@ class TestCli:
         monkeypatch.setattr(cli, "make_registrar", lambda _settings: object())
         monkeypatch.setattr(cli, "_idle", lambda: _FakeWatcher.captured.append("idle"))
         result = cli.app(
-            ["watch", " BikeFitting.com ", "bikefitting.com", "--no-dry-run", "--max-price", "9"]
+            ["watch", " Example.com ", "example.com", "--no-dry-run", "--max-price", "9"]
         )
         settings, _rdap = _FakeWatcher.captured[0]
         assert settings.dry_run is False
         assert settings.max_price == Decimal("9")
-        assert _FakeWatcher.captured[1] == ["bikefitting.com"]
+        assert _FakeWatcher.captured[1] == ["example.com"]
         assert _FakeWatcher.captured[2] == "idle"
         assert result == 0
 
