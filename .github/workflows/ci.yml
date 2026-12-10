@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "release/**"]
+    tags: ["v*"]
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
+      - "*.md"
+  pull_request:
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
+      - "*.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, types and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - name: Install dependencies from the lock file
+        run: uv sync --locked --all-groups
+      - name: Lint, format, types, spelling and dependency audit
+        run: uv run prek run --all-files
+      - name: Tests (includes property-based parser fuzzing)
+        run: uv run pytest --tb=short
+
+  image:
+    name: Docker image builds and runs
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: runtime
+          load: true
+          tags: cf-domain-watcher:ci
+          cache-from: type=gha,scope=cf-domain-watcher-runtime
+          cache-to: type=gha,mode=min,scope=cf-domain-watcher-runtime
+      - name: Runs as non-root, read-only
+        run: |
+          docker run --rm --read-only --cap-drop ALL --user 10001:10001 cf-domain-watcher:ci --help
+          test "$(docker image inspect cf-domain-watcher:ci --format '{{.Config.User}}')" = "10001:10001"

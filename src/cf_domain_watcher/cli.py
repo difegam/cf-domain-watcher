@@ -4,21 +4,29 @@ Exports ``app`` and ``main``.
 """
 
 import logging
+import signal
 import sys
 import time
 from decimal import Decimal  # noqa: TC003 (cyclopts reads the annotation at runtime)
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import cloudflare
 import httpx
 from cyclopts import App
 from pydantic import ValidationError
 
+from cf_domain_watcher import render
 from cf_domain_watcher.config import Settings, normalize_domain
+from cf_domain_watcher.monitor import HealthMonitor
 from cf_domain_watcher.notify import Notifier
 from cf_domain_watcher.registrar import decide, make_registrar
 from cf_domain_watcher.registry import Registry, RegistryError
 from cf_domain_watcher.watcher import Watcher
+
+if TYPE_CHECKING:
+    from types import FrameType
+
+    from cf_domain_watcher.registrar import Registrar
 
 __all__: list[str] = ["app", "main"]
 
@@ -26,9 +34,19 @@ _HTTP_TIMEOUT_SECONDS: Final = 20.0
 _USER_AGENT: Final = "cf-domain-watcher"
 _EXIT_CONFIG: Final = 2
 _EXIT_INTERRUPTED: Final = 130
+_EXIT_TERMINATED: Final = 143
 _IDLE_SECONDS: Final = 86400
 
 logger = logging.getLogger(__name__)
+
+
+class _Terminated(BaseException):
+    """Raised by the SIGTERM handler so ``docker stop`` unwinds the watcher cleanly."""
+
+
+def _raise_terminated(_signum: int, _frame: FrameType | None) -> None:
+    raise _Terminated
+
 
 app = App(
     name="cf-domain-watcher",
@@ -122,7 +140,7 @@ def watch(
         return _EXIT_CONFIG
     missing = settings.missing_for_purchase()
     if missing:
-        print(f"watch needs: {', '.join(missing)} (or use 'monitor')", file=sys.stderr)
+        render.error(f"watch needs: {', '.join(missing)} (or use 'monitor')")
         return _EXIT_CONFIG
     mode = "DRY RUN (nothing will be bought)" if settings.dry_run else "ARMED (will buy)"
     logger.warning(
@@ -138,18 +156,46 @@ def watch(
 
 def _run(settings: Settings, names: list[str], *, buy: bool) -> int:
     with _http_client() as http:
+        notifier = Notifier(settings, http)
+        registrar = make_registrar(settings) if buy else None
+        if registrar is not None and not _preflight(registrar, names):
+            return _EXIT_CONFIG
+        health = settings.healthcheck_url
         watcher = Watcher(
             settings,
             Registry(http),
-            Notifier(settings, http),
-            registrar=make_registrar(settings) if buy else None,
+            notifier,
+            registrar=registrar,
+            monitor=HealthMonitor(health.get_secret_value(), http) if health else None,
         )
+        previous = signal.signal(signal.SIGTERM, _raise_terminated)
         try:
             watcher.run(names)
             _idle()
         except KeyboardInterrupt:
+            notifier.send("watcher stopped", "interrupted (SIGINT)")
             return _EXIT_INTERRUPTED
+        except _Terminated:
+            notifier.send("watcher stopped", "terminated (SIGTERM)")
+            return _EXIT_TERMINATED
+        finally:
+            signal.signal(signal.SIGTERM, previous)
     return 0
+
+
+def _preflight(registrar: Registrar, names: list[str]) -> bool:
+    """Make one Cloudflare call now, so a bad token fails at start instead of at the drop."""
+    try:
+        registrar.check(names)
+    except (cloudflare.AuthenticationError, cloudflare.PermissionDeniedError) as e:
+        render.error(
+            f"Cloudflare rejected the credentials ({e.status_code}); check CFDW_CF_API_TOKEN and "
+            "that the token has Account > Registrar Domains > Edit"
+        )
+        return False
+    except cloudflare.APIError:
+        logger.warning("Cloudflare preflight check failed; starting anyway", exc_info=True)
+    return True
 
 
 def _print_registry(registry: Registry, name: str) -> None:
@@ -185,7 +231,7 @@ def _load_settings(**overrides: Any) -> Settings | None:
         return Settings(**overrides)
     except ValidationError as e:
         missing = ", ".join(f"CFDW_{'_'.join(map(str, err['loc'])).upper()}" for err in e.errors())
-        print(f"Invalid or missing settings: {missing}", file=sys.stderr)
+        render.error(f"Invalid or missing settings: {missing}")
         return None
 
 
@@ -193,10 +239,10 @@ def _domain_names(domains: tuple[str, ...]) -> list[str]:
     try:
         names = list(dict.fromkeys(normalize_domain(d) for d in domains if d.strip()))
     except ValueError as e:
-        print(f"Invalid domain name: {e}", file=sys.stderr)
+        render.error(f"Invalid domain name: {e}")
         return []
     if not names:
-        print("Give at least one domain, e.g. example.com, or set CFDW_DOMAINS", file=sys.stderr)
+        render.error("Give at least one domain, e.g. example.com, or set CFDW_DOMAINS")
     return names
 
 

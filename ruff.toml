@@ -99,6 +99,7 @@ unfixable = []
 [lint.per-file-ignores]
 "tests/**" = ["ANN", "ARG", "E501", "S101", "T20"]
 "src/cf_domain_watcher/cli.py" = ["T201"] # the CLI prints its output
+"src/cf_domain_watcher/render.py" = ["T201"]
 
 [lint.flake8-type-checking]
 runtime-evaluated-base-classes = ["pydantic.BaseModel", "pydantic_settings.BaseSettings"]

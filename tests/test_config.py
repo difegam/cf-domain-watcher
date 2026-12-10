@@ -218,3 +218,25 @@ class TestSecretFiles:
         monkeypatch.setenv("CFDW_CF_API_TOKEN_FILE", str(empty))
         with pytest.raises(SettingsError, match="empty"):
             Settings(_env_file=None)
+
+
+class TestHealthcheckUrl:
+    def test_is_optional_and_secret(self, monkeypatch):
+        monkeypatch.delenv("CFDW_HEALTHCHECK_URL", raising=False)
+        assert Settings(_env_file=None).healthcheck_url is None
+        s = Settings(_env_file=None, healthcheck_url="https://hc-ping.com/uuid-123")
+        assert s.healthcheck_url is not None
+        assert "uuid-123" not in repr(s)
+
+    def test_rejects_a_non_url(self):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, healthcheck_url="hc-ping.com/uuid")
+
+    def test_can_come_from_a_file(self, monkeypatch, tmp_path):
+        monkeypatch.chdir("/")
+        file = tmp_path / "hc"
+        file.write_text("https://hc-ping.com/from-file\n")
+        monkeypatch.setenv("CFDW_HEALTHCHECK_URL_FILE", str(file))
+        s = Settings(_env_file=None)
+        assert s.healthcheck_url is not None
+        assert s.healthcheck_url.get_secret_value().path == "/from-file"

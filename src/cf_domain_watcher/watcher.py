@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from decimal import Decimal
 
     from cf_domain_watcher.config import Settings
+    from cf_domain_watcher.monitor import HealthMonitor
     from cf_domain_watcher.notify import Notifier
     from cf_domain_watcher.registrar import Availability, Registrar, RegState
     from cf_domain_watcher.registry import Registry, RegistryInfo
@@ -52,6 +53,7 @@ class Watcher:
         notifier: Notifier,
         *,
         registrar: Registrar | None = None,
+        monitor: HealthMonitor | None = None,
         sleep: Callable[[float], None] = time.sleep,
         now: Callable[[], datetime] = _utcnow,
     ) -> None:
@@ -61,6 +63,8 @@ class Watcher:
         self._registry = registry
         self._notifier = notifier
         self._registrar = registrar
+        self._monitor = monitor
+        self._errors: list[str] = []
         self._sleep = sleep
         self._now = now
         self._info: dict[str, RegistryInfo] = {}
@@ -78,6 +82,7 @@ class Watcher:
         ticks = 0
         while True:
             interval = self.tick(domains)
+            self._ping_monitor()
             ticks += 1
             if next_heartbeat is not None and self._now() >= next_heartbeat:
                 self._notifier.send("still watching", self._status_summary(domains))
@@ -89,6 +94,7 @@ class Watcher:
 
     def tick(self, domains: list[str]) -> float:
         """Run one pass over the active domains and return the seconds until the next pass."""
+        self._errors = []
         active = [d for d in dict.fromkeys(domains) if d not in self.done]
         registrar, max_price = self._registrar, self._settings.max_price
         if registrar is not None and max_price is not None:
@@ -104,6 +110,14 @@ class Watcher:
         remaining = [d for d in active if d not in self.done]
         return min((self._next_interval(d) for d in remaining), default=0.0)
 
+    def _ping_monitor(self) -> None:
+        if self._monitor is None:
+            return
+        if self._errors:
+            self._monitor.failure("; ".join(self._errors))
+        else:
+            self._monitor.success()
+
     # Registry -------------------------------------------------------------------------------
 
     def _observe_registry(self, domain: str) -> None:
@@ -111,6 +125,7 @@ class Watcher:
             info = self._registry.lookup(domain)
         except RegistryError:
             logger.exception("%s: registry lookup failed", domain)
+            self._errors.append(f"{domain}: registry lookup failed")
             self._interval.setdefault(domain, self._settings.medium_interval)
             return
         previous = self._info.get(domain)
@@ -179,6 +194,7 @@ class Watcher:
             availability = registrar.check(domains)
         except cloudflare.APIError:
             logger.exception("Cloudflare availability check failed")
+            self._errors.append("Cloudflare availability check failed")
             return
         for domain in domains:
             a = availability[domain]
@@ -221,6 +237,7 @@ class Watcher:
             state = registrar.status(domain)
         except cloudflare.APIError:
             logger.exception("%s: registration status check failed", domain)
+            self._errors.append(f"{domain}: Cloudflare status check failed")
             return
         self._handle(domain, state)
 

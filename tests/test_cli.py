@@ -1,6 +1,11 @@
 import contextlib
+import os
+import signal
+import time
 from decimal import Decimal
 
+import cloudflare
+import httpx
 import pytest
 
 from cf_domain_watcher import cli
@@ -22,6 +27,18 @@ def env(no_cf_env, monkeypatch):
     monkeypatch.setenv("CFDW_CF_ACCOUNT_ID", "0123456789abcdef0123456789abcdef")
     monkeypatch.setenv("CFDW_MAX_PRICE", "15")
     monkeypatch.setenv("CFDW_DRY_RUN", "true")
+
+
+class _FakeRegistrar:
+    def __init__(self, error=None):
+        self.error = error
+        self.checked = []
+
+    def check(self, domains):
+        self.checked.append(list(domains))
+        if self.error is not None:
+            raise self.error
+        return {}
 
 
 class _FakeWatcher:
@@ -47,7 +64,7 @@ def fakes(monkeypatch):
     _FakeWatcher.captured = []
     monkeypatch.setattr(cli, "Watcher", _FakeWatcher)
     monkeypatch.setattr(cli, "Registry", _FakeRegistry)
-    monkeypatch.setattr(cli, "make_registrar", lambda _settings: "registrar")
+    monkeypatch.setattr(cli, "make_registrar", lambda _settings: _FakeRegistrar())
     monkeypatch.setattr(cli, "_idle", lambda: _FakeWatcher.captured.append("idle"))
 
 
@@ -68,7 +85,7 @@ class TestWatch:
         settings, registrar = _FakeWatcher.captured[0]
         assert settings.dry_run is False
         assert settings.max_price == Decimal(9)
-        assert registrar == "registrar"
+        assert isinstance(registrar, _FakeRegistrar)
         assert _FakeWatcher.captured[1] == ["example.com"]
         assert _FakeWatcher.captured[2] == "idle"
         assert result == 0
@@ -111,6 +128,79 @@ class TestDomainsSetting:
         monkeypatch.delenv("CFDW_DOMAINS", raising=False)
         assert cli.app(["monitor"]) == 2
         assert "CFDW_DOMAINS" in capsys.readouterr().err
+
+
+def _status_error(cls, status):
+    response = httpx.Response(status, request=httpx.Request("GET", "https://api.test"))
+    return cls("nope", response=response, body=None)
+
+
+class TestPreflight:
+    def test_checks_the_domains_before_watching(self, env, fakes, monkeypatch):
+        registrar = _FakeRegistrar()
+        monkeypatch.setattr(cli, "make_registrar", lambda _settings: registrar)
+        assert cli.app(["watch", "a.com", "b.de"]) == 0
+        assert registrar.checked == [["a.com", "b.de"]]
+
+    @pytest.mark.parametrize(
+        ("error_cls", "status"),
+        [(cloudflare.AuthenticationError, 401), (cloudflare.PermissionDeniedError, 403)],
+        ids=["401", "403"],
+    )
+    def test_bad_token_exits_2_without_watching(
+        self, env, fakes, monkeypatch, capsys, error_cls, status
+    ):
+        error = _status_error(error_cls, status)
+        monkeypatch.setattr(cli, "make_registrar", lambda _settings: _FakeRegistrar(error))
+        assert cli.app(["watch", "a.com"]) == 2
+        assert "CFDW_CF_API_TOKEN" in capsys.readouterr().err
+        assert _FakeWatcher.captured == []
+
+    def test_network_error_does_not_block_startup(self, env, fakes, monkeypatch):
+        error = cloudflare.APIConnectionError(request=httpx.Request("GET", "https://api.test"))
+        monkeypatch.setattr(cli, "make_registrar", lambda _settings: _FakeRegistrar(error))
+        assert cli.app(["watch", "a.com"]) == 0
+        assert _FakeWatcher.captured[1] == ["a.com"]
+
+
+class TestShutdown:
+    @pytest.fixture
+    def notices(self, monkeypatch):
+        sent = []
+
+        class _Notifier:
+            def __init__(self, *_args):
+                pass
+
+            def send(self, subject, body, *, urgent=False):
+                sent.append(subject)
+
+        monkeypatch.setattr(cli, "Notifier", _Notifier)
+        return sent
+
+    def test_sigterm_sends_a_stopped_alert_and_exits_143(
+        self, no_cf_env, fakes, notices, monkeypatch
+    ):
+        def run(_self, _domains):
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(5)
+
+        monkeypatch.setattr(_FakeWatcher, "run", run)
+        assert cli.app(["monitor", "a.com"]) == 143
+        assert notices == ["watcher stopped"]
+
+    def test_sigint_also_sends_a_stopped_alert(self, no_cf_env, fakes, notices, monkeypatch):
+        def run(_self, _domains):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(_FakeWatcher, "run", run)
+        assert cli.app(["monitor", "a.com"]) == 130
+        assert notices == ["watcher stopped"]
+
+    def test_previous_sigterm_handler_is_restored(self, no_cf_env, fakes, notices):
+        before = signal.getsignal(signal.SIGTERM)
+        cli.app(["monitor", "a.com"])
+        assert signal.getsignal(signal.SIGTERM) is before
 
 
 class TestMonitor:

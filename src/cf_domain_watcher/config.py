@@ -29,7 +29,9 @@ from cf_domain_watcher.secrets import FileEnvSource
 
 __all__: list[str] = ["Settings", "normalize_domain"]
 
-_SECRET_FIELDS: Final = frozenset({"cf_api_token", "smtp_password", "resend_api_key", "notify_url"})
+_SECRET_FIELDS: Final = frozenset(
+    {"cf_api_token", "smtp_password", "resend_api_key", "notify_url", "healthcheck_url"}
+)
 # Docker creates /run/secrets only when a secret is mounted, and pydantic-settings warns without it.
 _SECRETS_DIR: Final = Path("/run/secrets")
 
@@ -101,6 +103,10 @@ class Settings(BaseSettings):
 
     notify_url: Secret[HttpUrl] | None = Field(
         default=None, description="Webhook that receives a text POST."
+    )
+    healthcheck_url: Secret[HttpUrl] | None = Field(
+        default=None,
+        description="Healthchecks.io or Uptime Kuma push URL, pinged after every check.",
     )
     smtp_host: str | None = Field(default=None, description="SMTP server for email alerts.")
     smtp_port: Port = Field(default=587, description="SMTP port (STARTTLS).")

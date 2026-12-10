@@ -118,7 +118,18 @@ class FakeClock:
         self.now += timedelta(seconds=seconds)
 
 
-def _watcher(settings_factory, registry, registrar=None, clock=None, **overrides):
+class FakeMonitor:
+    def __init__(self):
+        self.calls = []
+
+    def success(self, message="OK"):
+        self.calls.append(("success", message))
+
+    def failure(self, message):
+        self.calls.append(("failure", message))
+
+
+def _watcher(settings_factory, registry, registrar=None, clock=None, monitor=None, **overrides):
     notifier = FakeNotifier()
     clock = clock or FakeClock()
     watcher = Watcher(
@@ -126,6 +137,7 @@ def _watcher(settings_factory, registry, registrar=None, clock=None, **overrides
         registry,
         notifier,
         registrar=registrar,
+        monitor=monitor,
         sleep=clock.sleep,
         now=clock,
     )
@@ -326,3 +338,36 @@ class TestResilience:
         )
         watcher.run([D])
         assert watcher.done == {D}
+
+
+class TestHealthMonitor:
+    def test_pings_success_after_a_clean_tick(self, settings_factory):
+        monitor = FakeMonitor()
+        watcher, _ = _watcher(settings_factory, FakeRegistry(_info("ok")), monitor=monitor)
+        watcher.run([D], max_ticks=2)
+        assert [kind for kind, _ in monitor.calls] == ["success", "success"]
+
+    def test_pings_failure_when_the_registry_lookup_fails(self, settings_factory):
+        monitor = FakeMonitor()
+        registry = FakeRegistry(RegistryError(D, "boom"))
+        watcher, _ = _watcher(settings_factory, registry, monitor=monitor)
+        watcher.run([D], max_ticks=1)
+        assert monitor.calls[0][0] == "failure"
+        assert D in monitor.calls[0][1]
+
+    def test_pings_failure_when_cloudflare_errors(self, settings_factory):
+        monitor = FakeMonitor()
+        registrar = FakeRegistrar(availability=_api_error())
+        watcher, _ = _watcher(
+            settings_factory, FakeRegistry(_info("ok")), registrar=registrar, monitor=monitor
+        )
+        watcher.run([D], max_ticks=1)
+        assert monitor.calls[0][0] == "failure"
+        assert "Cloudflare" in monitor.calls[0][1]
+
+    def test_recovers_after_a_failure(self, settings_factory):
+        monitor = FakeMonitor()
+        registry = FakeRegistry(RegistryError(D, "boom"), _info("ok"))
+        watcher, _ = _watcher(settings_factory, registry, monitor=monitor)
+        watcher.run([D], max_ticks=2)
+        assert [kind for kind, _ in monitor.calls] == ["failure", "success"]
