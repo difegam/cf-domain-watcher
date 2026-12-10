@@ -72,21 +72,31 @@ def info(*domains: str) -> int:
         return _EXIT_CONFIG
     max_price = settings.max_price
     cloudflare_ready = not settings.missing_for_purchase() and max_price is not None
+    terminal = render.info_terminal()
     with _http_client() as http:
         registry = Registry(http)
         availability = make_registrar(settings).check(names) if cloudflare_ready else {}
-        for name in names:
-            print(name)
-            _print_registry(registry, name)
+        for index, name in enumerate(names):
+            if terminal:
+                render.info_domain(name, separate=index > 0)
+            else:
+                print(name)
+            _print_registry(registry, name, terminal=terminal)
             if max_price is None or not cloudflare_ready:
-                print("  cloudflare: not configured (set CFDW_CF_* and CFDW_MAX_PRICE)")
+                if terminal:
+                    render.info_cloudflare_unconfigured()
+                else:
+                    print("  cloudflare: not configured (set CFDW_CF_* and CFDW_MAX_PRICE)")
                 continue
             a = availability[name]
             price = f"{a.price} {a.currency}" if a.price is not None else "-"
             decision = decide(a, max_price=max_price, currency=settings.currency)
-            print(f"  cloudflare: registrable={a.registrable} tier={a.tier} reason={a.reason}")
-            print(f"  price:      {price} (limit {settings.max_price} {settings.currency})")
-            print(f"  decision:   {decision}")
+            if terminal:
+                render.info_cloudflare(a, decision, max_price=max_price, currency=settings.currency)
+            else:
+                print(f"  cloudflare: registrable={a.registrable} tier={a.tier} reason={a.reason}")
+                print(f"  price:      {price} (limit {settings.max_price} {settings.currency})")
+                print(f"  decision:   {decision}")
     return 0
 
 
@@ -198,23 +208,28 @@ def _preflight(registrar: Registrar, names: list[str]) -> bool:
     return True
 
 
-def _print_registry(registry: Registry, name: str) -> None:
+def _print_registry(registry: Registry, name: str, *, terminal: bool) -> None:
     try:
         record = registry.lookup(name, include_details=True)
     except RegistryError as e:
-        print(f"  registry:   lookup failed ({_terminal_text(e.reason)})")
+        if terminal:
+            render.info_registry_error(e.reason)
+        else:
+            print(f"  registry:   lookup failed ({render.terminal_text(e.reason)})")
+        return
+    if terminal:
+        render.info_registry(record)
         return
     if not record.registered:
         print(f"  registry:   not registered ({record.source})")
         return
-    print(
-        f"  registry:   {_terminal_text(', '.join(record.status) or 'no status')} ({record.source})"
-    )
+    status = render.terminal_text(", ".join(record.status) or "no status")
+    print(f"  registry:   {status} ({record.source})")
     print(f"  expires:    {record.expires_at}")
     print(f"  changed:    {record.last_changed}")
-    print(f"  registrar:  {_terminal_text(record.registrar or 'unavailable')}")
+    print(f"  registrar:  {render.terminal_text(record.registrar or 'unavailable')}")
     print(f"  registered: {record.registered_at or 'unavailable'}")
-    print(f"  nameservers: {_terminal_text(', '.join(record.nameservers) or 'unavailable')}")
+    print(f"  nameservers: {render.terminal_text(', '.join(record.nameservers) or 'unavailable')}")
     contact = record.registrant
     for label, value in (
         ("name", contact.name if contact else None),
@@ -226,14 +241,7 @@ def _print_registry(registry: Registry, name: str) -> None:
         ("postal code", contact.postal_code if contact else None),
         ("country", contact.country if contact else None),
     ):
-        print(f"  registrant {label}: {_terminal_text(value or 'unavailable')}")
-
-
-def _terminal_text(value: str) -> str:
-    return "".join(
-        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
-        for char in value
-    )
+        print(f"  registrant {label}: {render.terminal_text(value or 'unavailable')}")
 
 
 def main() -> None:

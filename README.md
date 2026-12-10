@@ -52,6 +52,10 @@ CFDW_EMAIL_TO=you@example.org \
 Use `info` to inspect RDAP/WHOIS status and any Cloudflare availability data. Use `monitor` to
 send alerts without buying anything.
 
+On a terminal, `info` groups details by domain and highlights important states. Expiry dates are
+red when expired and yellow within 30 days. Redirected output retains its plain-text format;
+`NO_COLOR` disables terminal colours.
+
 For registered domains, `info` also shows the registration date, nameservers and registrant
 contact details returned by the authoritative RDAP registry. These may contain personal data and
 are printed to the terminal. Fields not provided by the registry (including redacted or

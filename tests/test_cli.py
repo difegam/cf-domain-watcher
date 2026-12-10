@@ -3,12 +3,15 @@ import os
 import signal
 import time
 from decimal import Decimal
+from io import StringIO
 
 import cloudflare
 import httpx
 import pytest
+from rich.console import Console
 
-from cf_domain_watcher import cli
+from cf_domain_watcher import cli, render
+from cf_domain_watcher.registrar import Availability
 from cf_domain_watcher.registry import RegistrantContact, RegistryError, RegistryInfo
 
 _CF_VARS = ("CFDW_CF_API_TOKEN", "CFDW_CF_ACCOUNT_ID", "CFDW_MAX_PRICE")
@@ -217,6 +220,120 @@ class TestInfo:
         out = capsys.readouterr().out
         assert "not registered (whois)" in out
         assert "cloudflare: not configured" in out
+
+    def test_redirected_output_keeps_original_format_with_force_color(
+        self, no_cf_env, fakes, monkeypatch, capsys
+    ):
+        monkeypatch.setenv("FORCE_COLOR", "1")
+        assert cli.app(["info", "example.de"]) == 0
+        assert capsys.readouterr().out == (
+            "example.de\n"
+            "  registry:   not registered (whois)\n"
+            "  cloudflare: not configured (set CFDW_CF_* and CFDW_MAX_PRICE)\n"
+        )
+
+    def test_redirected_registered_output_keeps_original_format(self, env, monkeypatch, capsys):
+        class _Registry:
+            def __init__(self, _http):
+                pass
+
+            def lookup(self, domain, *, include_details=False):
+                return RegistryInfo(
+                    domain=domain,
+                    registered=True,
+                    status=["active"],
+                    registrar="Example",
+                    registrant=RegistrantContact(name="Alice"),
+                    source="rdap",
+                )
+
+        class _Registrar:
+            def check(self, domains):
+                return {
+                    domain: Availability(
+                        domain=domain, registrable=True, tier="standard", currency="USD", price=10
+                    )
+                    for domain in domains
+                }
+
+        monkeypatch.setattr(cli, "Registry", _Registry)
+        monkeypatch.setattr(cli, "make_registrar", lambda _settings: _Registrar())
+        assert cli.app(["info", "a.com"]) == 0
+        assert capsys.readouterr().out == (
+            "a.com\n"
+            "  registry:   active (rdap)\n"
+            "  expires:    None\n"
+            "  changed:    None\n"
+            "  registrar:  Example\n"
+            "  registered: unavailable\n"
+            "  nameservers: unavailable\n"
+            "  registrant name: Alice\n"
+            "  registrant organization: unavailable\n"
+            "  registrant email: unavailable\n"
+            "  registrant phone: unavailable\n"
+            "  registrant city: unavailable\n"
+            "  registrant region: unavailable\n"
+            "  registrant postal code: unavailable\n"
+            "  registrant country: unavailable\n"
+            "  cloudflare: registrable=True tier=standard reason=None\n"
+            "  price:      10 USD (limit 15 USD)\n"
+            "  decision:   BUY\n"
+        )
+
+    def test_terminal_groups_multiple_domains_and_purchase_details(self, env, fakes, monkeypatch):
+        class _TerminalBuffer(StringIO):
+            def isatty(self):
+                return True
+
+        class _Registrar:
+            def check(self, domains):
+                return {
+                    domain: Availability(
+                        domain=domain,
+                        registrable=True,
+                        tier="standard",
+                        currency="USD",
+                        price=Decimal(10),
+                    )
+                    for domain in domains
+                }
+
+        output = _TerminalBuffer()
+        console = Console(file=output, force_terminal=True, color_system="standard", record=True)
+        monkeypatch.setattr(render, "_stdout_console", console)
+        monkeypatch.setattr(cli, "make_registrar", lambda _settings: _Registrar())
+        assert cli.app(["info", "a.com", "b.com"]) == 0
+        text = console.export_text()
+        assert text.index("a.com") < text.index("b.com")
+        assert text.count("Registry") == 2
+        assert text.count("Cloudflare") == 2
+        assert text.count("not registered (whois)") == 2
+        assert text.count("BUY") == 2
+        assert text.count("10 USD (limit 15 USD)") == 2
+        assert output.getvalue().count("\x1b[32mBUY\x1b[0m") == 2
+
+    def test_terminal_registry_error_and_unconfigured_cloudflare(self, no_cf_env, monkeypatch):
+        class _TerminalBuffer(StringIO):
+            def isatty(self):
+                return True
+
+        class _Registry:
+            def __init__(self, _http):
+                pass
+
+            def lookup(self, domain, *, include_details=False):
+                raise RegistryError(domain, "rate limited")
+
+        output = _TerminalBuffer()
+        console = Console(file=output, force_terminal=True, color_system="standard", record=True)
+        monkeypatch.setattr(render, "_stdout_console", console)
+        monkeypatch.setattr(cli, "Registry", _Registry)
+        assert cli.app(["info", "example.com"]) == 0
+        text = console.export_text()
+        assert "lookup failed (rate limited)" in text
+        assert "not registered" not in text
+        assert "not configured (set CFDW_CF_* and CFDW_MAX_PRICE)" in text
+        assert "\x1b[31mlookup failed (rate limited)\x1b[0m" in output.getvalue()
 
     def test_rdap_details_flow_to_info(self, no_cf_env, monkeypatch, capsys):
         requests = []
