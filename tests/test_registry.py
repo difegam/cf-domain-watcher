@@ -1,0 +1,187 @@
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from cf_domain_watcher.registry import Registry, RegistryError
+
+_BOOTSTRAP = {
+    "services": [
+        [["com", "net"], ["https://rdap.verisign.com/com/v1/"]],
+        [["io"], ["https://rdap.identitydigital.services/rdap"]],
+    ]
+}
+
+_RDAP = {
+    "status": ["client transfer prohibited"],
+    "events": [
+        {"eventAction": "expiration", "eventDate": "2026-12-14T13:39:26Z"},
+        {"eventAction": "last changed", "eventDate": "2025-12-15T08:18:13Z"},
+    ],
+    "entities": [
+        {
+            "roles": ["registrar"],
+            "vcardArray": ["vcard", [["fn", {}, "text", "Example Registrar Inc."]]],
+        }
+    ],
+}
+
+_IANA = {
+    "com": "domain:       COM\n\nwhois:        whois.verisign-grs.com\n",
+    "de": "domain:       DE\n\nwhois:        whois.denic.de\n",
+    "zz": "domain:       ZZ\n\nstatus:       ACTIVE\n",
+}
+
+_VERISIGN_FREE = (
+    'No match for "FREE.COM".\n>>> Last update of whois database: 2026-12-10T18:05:44Z <<<\n'
+)
+_VERISIGN_TAKEN = """   Domain Name: EXAMPLE.COM
+   Registrar: Example Registrar Inc.
+   Updated Date: 2025-12-15T08:18:13Z
+   Registry Expiry Date: 2026-12-14T13:39:26Z
+   Domain Status: clientTransferProhibited https://icann.org/epp#clientTransferProhibited
+   Domain Status: pendingDelete https://icann.org/epp#pendingDelete
+"""
+_DENIC_FREE = "Domain: free-name.de\nStatus: free\n"
+_DENIC_TAKEN = (
+    "Domain: example.de\nNserver: a.example.net\nStatus: connect\n"
+    "Changed: 2024-03-01T10:00:00+01:00\n"
+)
+_RATE_LIMITED = "%ERROR:55000000002: access control limit exceeded\n"
+
+
+def _http(routes):
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        status, payload = routes.get(str(request.url), (404, {}))
+        return httpx.Response(status, json=payload)
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), seen
+
+
+def _whois(answers):
+    calls = []
+
+    def query(server, text):
+        calls.append((server, text))
+        if server == "whois.iana.org":
+            return _IANA[text]
+        answer = answers[(server, text)]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return query, calls
+
+
+_BOOT_URL = "https://data.iana.org/rdap/dns.json"
+
+
+class TestRdap:
+    def test_uses_authoritative_server_from_bootstrap(self):
+        http, seen = _http(
+            {
+                _BOOT_URL: (200, _BOOTSTRAP),
+                "https://rdap.verisign.com/com/v1/domain/example.com": (200, _RDAP),
+            }
+        )
+        info = Registry(http, whois_query=_whois({})[0]).lookup("example.com")
+        assert info.source == "rdap"
+        assert info.registered is True
+        assert info.status == ["client transfer prohibited"]
+        assert info.expires_at == datetime(2026, 12, 14, 13, 39, 26, tzinfo=UTC)
+        assert info.last_changed == datetime(2025, 12, 15, 8, 18, 13, tzinfo=UTC)
+        assert info.registrar == "Example Registrar Inc."
+        assert seen[-1] == "https://rdap.verisign.com/com/v1/domain/example.com"
+
+    def test_base_without_trailing_slash(self):
+        http, seen = _http(
+            {
+                _BOOT_URL: (200, _BOOTSTRAP),
+                "https://rdap.identitydigital.services/rdap/domain/a.io": (200, _RDAP),
+            }
+        )
+        assert Registry(http, whois_query=_whois({})[0]).lookup("a.io").registered is True
+
+    def test_404_means_not_registered(self):
+        http, _ = _http({_BOOT_URL: (200, _BOOTSTRAP)})
+        info = Registry(http, whois_query=_whois({})[0]).lookup("free.com")
+        assert info.registered is False
+        assert info.source == "rdap"
+
+    def test_bootstrap_fetched_once(self):
+        http, seen = _http({_BOOT_URL: (200, _BOOTSTRAP)})
+        registry = Registry(http, whois_query=_whois({})[0])
+        registry.lookup("a.com")
+        registry.lookup("b.com")
+        assert seen.count(_BOOT_URL) == 1
+
+    def test_server_error_raises_registry_error(self):
+        http, _ = _http(
+            {
+                _BOOT_URL: (200, _BOOTSTRAP),
+                "https://rdap.verisign.com/com/v1/domain/x.com": (503, {}),
+            }
+        )
+        with pytest.raises(RegistryError):
+            Registry(http, whois_query=_whois({})[0]).lookup("x.com")
+
+
+class TestWhoisFallback:
+    @pytest.mark.parametrize(
+        ("domain", "answer", "registered", "status"),
+        [
+            ("free-name.de", _DENIC_FREE, False, []),
+            ("example.de", _DENIC_TAKEN, True, ["connect"]),
+        ],
+        ids=["denic-free", "denic-taken"],
+    )
+    def test_tld_without_rdap_uses_whois(self, domain, answer, registered, status):
+        http, _ = _http({_BOOT_URL: (200, _BOOTSTRAP)})
+        query, calls = _whois({("whois.denic.de", domain): answer})
+        info = Registry(http, whois_query=query).lookup(domain)
+        assert info.source == "whois"
+        assert info.registered is registered
+        assert info.status == status
+        assert ("whois.iana.org", "de") in calls
+
+    def test_rate_limit_text_is_an_error_not_free(self):
+        http, _ = _http({_BOOT_URL: (200, _BOOTSTRAP)})
+        query, _ = _whois({("whois.denic.de", "example.de"): _RATE_LIMITED})
+        with pytest.raises(RegistryError):
+            Registry(http, whois_query=query).lookup("example.de")
+
+    def test_tld_without_any_server_raises(self):
+        http, _ = _http({_BOOT_URL: (200, _BOOTSTRAP)})
+        with pytest.raises(RegistryError):
+            Registry(http, whois_query=_whois({})[0]).lookup("a.zz")
+
+    def test_socket_failure_raises_registry_error(self):
+        http, _ = _http({_BOOT_URL: (200, _BOOTSTRAP)})
+        query, _ = _whois({("whois.denic.de", "example.de"): OSError("timed out")})
+        with pytest.raises(RegistryError):
+            Registry(http, whois_query=query).lookup("example.de")
+
+
+class TestConfirmUnregistered:
+    @pytest.mark.parametrize(
+        ("answer", "expected"),
+        [(_VERISIGN_FREE, True), (_VERISIGN_TAKEN, False), (OSError("down"), None)],
+        ids=["confirmed", "contradicted", "unavailable"],
+    )
+    def test_confirms_via_whois(self, answer, expected):
+        http, _ = _http({_BOOT_URL: (200, _BOOTSTRAP)})
+        query, _ = _whois({("whois.verisign-grs.com", "free.com"): answer})
+        assert Registry(http, whois_query=query).confirm_unregistered("free.com") is expected
+
+    def test_whois_parses_epp_statuses_and_dates(self):
+        http, _ = _http({_BOOT_URL: (200, _BOOTSTRAP)})
+        query, _ = _whois({("whois.verisign-grs.com", "free.com"): _VERISIGN_TAKEN})
+        registry = Registry(http, whois_query=query)
+        info = registry.whois_lookup("free.com")
+        assert info.status == ["client transfer prohibited", "pending delete"]
+        assert info.expires_at == datetime(2026, 12, 14, 13, 39, 26, tzinfo=UTC)
+        assert info.last_changed == datetime(2025, 12, 15, 8, 18, 13, tzinfo=UTC)
+        assert info.registrar == "Example Registrar Inc."

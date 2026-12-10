@@ -1,0 +1,250 @@
+"""Look up a domain's registry status over RDAP, falling back to WHOIS.
+
+Exports ``Registry``, ``RegistryInfo`` and ``RegistryError``. The RDAP server for each TLD comes
+from the IANA bootstrap file; TLDs without RDAP are queried over WHOIS (port 43), with the server
+found through ``whois.iana.org``.
+"""
+
+import re
+import socket
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Final, Literal
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field
+
+__all__: list[str] = ["Registry", "RegistryError", "RegistryInfo", "socket_whois"]
+
+_BOOTSTRAP_URL: Final = "https://data.iana.org/rdap/dns.json"
+_BOOTSTRAP_TTL_SECONDS: Final = 86400.0
+_IANA_WHOIS: Final = "whois.iana.org"
+_WHOIS_PORT: Final = 43
+_WHOIS_TIMEOUT_SECONDS: Final = 15.0
+
+_FREE_MARKERS: Final = (
+    "no match for",
+    "status: free",
+    "not found",
+    "no data found",
+    "no entries found",
+    "domain not found",
+)
+_REGISTERED_PREFIXES: Final = ("domain name:", "domain:", "domain status:", "status:")
+_STATUS_PREFIXES: Final = ("domain status:", "status:")
+_EXPIRY_PREFIXES: Final = (
+    "registry expiry date:",
+    "registrar registration expiration date:",
+    "expiration date:",
+    "expiry date:",
+    "paid-till:",
+)
+_CHANGED_PREFIXES: Final = ("updated date:", "changed:", "last-update:")
+
+type WhoisQuery = Callable[[str, str], str]
+
+
+class RegistryError(Exception):
+    """The registry could not be queried or its answer could not be understood."""
+
+    def __init__(self, domain: str, reason: str) -> None:
+        self.domain = domain
+        self.reason = reason
+        super().__init__(f"{domain}: {reason}")
+
+
+class RegistryInfo(BaseModel):
+    """What the registry says about a domain right now."""
+
+    model_config = ConfigDict(frozen=True)
+
+    domain: str = Field(description="The domain looked up.")
+    registered: bool = Field(description="False when the registry has no record of it.")
+    status: list[str] = Field(default_factory=list, description="Statuses, e.g. 'pending delete'.")
+    expires_at: datetime | None = Field(default=None, description="Registry expiry date.")
+    last_changed: datetime | None = Field(default=None, description="Last registry update.")
+    registrar: str | None = Field(default=None, description="Sponsoring registrar name.")
+    source: Literal["rdap", "whois"] = Field(description="Protocol that answered.")
+
+
+def socket_whois(server: str, query: str) -> str:
+    """Send one WHOIS query to ``server`` on port 43 and return the full answer."""
+    with socket.create_connection((server, _WHOIS_PORT), timeout=_WHOIS_TIMEOUT_SECONDS) as conn:
+        conn.sendall(f"{query}\r\n".encode())
+        chunks: list[bytes] = []
+        while chunk := conn.recv(4096):
+            chunks.append(chunk)
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+class Registry:
+    """Answer "is this domain registered, and in what state?" for any TLD."""
+
+    def __init__(
+        self,
+        http: httpx.Client,
+        *,
+        whois_query: WhoisQuery = socket_whois,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._http = http
+        self._whois_query = whois_query
+        self._clock = clock
+        self._rdap_bases: dict[str, str] = {}
+        self._bootstrap_loaded_at: float | None = None
+        self._whois_servers: dict[str, str | None] = {}
+
+    def lookup(self, domain: str) -> RegistryInfo:
+        """Look the domain up over RDAP when its TLD has a server, otherwise over WHOIS.
+
+        Raises:
+            RegistryError: When no protocol gives a usable answer.
+        """
+        base = self._rdap_base(domain)
+        if base is None:
+            return self.whois_lookup(domain)
+        return self._rdap_lookup(domain, base)
+
+    def whois_lookup(self, domain: str) -> RegistryInfo:
+        """Look the domain up over WHOIS.
+
+        Raises:
+            RegistryError: When there is no WHOIS server or the answer is not understood.
+        """
+        server = self._whois_server(domain)
+        try:
+            text = self._whois_query(server, domain)
+        except OSError as e:
+            raise RegistryError(domain, f"WHOIS query to {server} failed: {e}") from e
+        return _parse_whois(domain, text)
+
+    def confirm_unregistered(self, domain: str) -> bool | None:
+        """Ask WHOIS for a second opinion; ``None`` when WHOIS can't answer."""
+        try:
+            return not self.whois_lookup(domain).registered
+        except RegistryError:
+            return None
+
+    def _rdap_lookup(self, domain: str, base: str) -> RegistryInfo:
+        try:
+            response = self._http.get(f"{base}domain/{domain}", follow_redirects=True)
+            if response.status_code == httpx.codes.NOT_FOUND:
+                return RegistryInfo(domain=domain, registered=False, source="rdap")
+            response.raise_for_status()
+            data = response.json()
+            return RegistryInfo(
+                domain=domain,
+                registered=True,
+                status=data.get("status") or [],
+                expires_at=_rdap_event(data, "expiration"),
+                last_changed=_rdap_event(data, "last changed"),
+                registrar=_rdap_registrar(data),
+                source="rdap",
+            )
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError) as e:
+            raise RegistryError(domain, f"RDAP lookup failed: {e}") from e
+
+    def _rdap_base(self, domain: str) -> str | None:
+        now = self._clock()
+        stale = (
+            self._bootstrap_loaded_at is None
+            or now - self._bootstrap_loaded_at > _BOOTSTRAP_TTL_SECONDS
+        )
+        if stale:
+            self._load_bootstrap(domain)
+            self._bootstrap_loaded_at = now
+        return self._rdap_bases.get(_tld(domain))
+
+    def _load_bootstrap(self, domain: str) -> None:
+        try:
+            response = self._http.get(_BOOTSTRAP_URL, follow_redirects=True)
+            response.raise_for_status()
+            services = response.json()["services"]
+        except (httpx.HTTPError, ValueError, KeyError) as e:
+            if self._rdap_bases:
+                return
+            raise RegistryError(domain, f"IANA RDAP bootstrap unavailable: {e}") from e
+        bases: dict[str, str] = {}
+        for tlds, urls in services:
+            url = next((u for u in urls if u.startswith("https://")), urls[0])
+            for tld in tlds:
+                bases[tld.lower()] = url if url.endswith("/") else f"{url}/"
+        self._rdap_bases = bases
+
+    def _whois_server(self, domain: str) -> str:
+        tld = _tld(domain)
+        if tld not in self._whois_servers:
+            try:
+                answer = self._whois_query(_IANA_WHOIS, tld)
+            except OSError as e:
+                raise RegistryError(domain, f"IANA WHOIS referral failed: {e}") from e
+            match = re.search(r"^whois:\s*(\S+)", answer, re.MULTILINE | re.IGNORECASE)
+            self._whois_servers[tld] = match.group(1) if match else None
+        server = self._whois_servers[tld]
+        if server is None:
+            raise RegistryError(domain, f"no RDAP or WHOIS server for .{tld}")
+        return server
+
+
+def _tld(domain: str) -> str:
+    return domain.rsplit(".", 1)[-1].lower()
+
+
+def _rdap_event(data: dict, action: str) -> datetime | None:
+    for event in data.get("events", []):
+        if event.get("eventAction") == action:
+            return _parse_date(event["eventDate"])
+    return None
+
+
+def _rdap_registrar(data: dict) -> str | None:
+    for entity in data.get("entities", []):
+        if "registrar" in entity.get("roles", []):
+            vcard = entity.get("vcardArray", [None, []])[1]
+            return next((item[3] for item in vcard if item[0] == "fn"), None)
+    return None
+
+
+def _parse_whois(domain: str, text: str) -> RegistryInfo:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lowered = [line.lower() for line in lines]
+    if any(line.startswith(_FREE_MARKERS) for line in lowered):
+        return RegistryInfo(domain=domain, registered=False, source="whois")
+    if not any(line.startswith(_REGISTERED_PREFIXES) for line in lowered):
+        raise RegistryError(domain, f"unrecognised WHOIS answer: {lines[:1]}")
+    status: list[str] = []
+    expires_at = last_changed = None
+    registrar = None
+    for line, low in zip(lines, lowered, strict=True):
+        value = line.split(":", 1)[1].strip() if ":" in line else ""
+        if low.startswith(_STATUS_PREFIXES) and value:
+            status.append(_epp_to_words(value.split()[0]))
+        elif low.startswith(_EXPIRY_PREFIXES) and expires_at is None:
+            expires_at = _parse_date(value)
+        elif low.startswith(_CHANGED_PREFIXES) and last_changed is None:
+            last_changed = _parse_date(value)
+        elif low.startswith("registrar:") and registrar is None:
+            registrar = value or None
+    return RegistryInfo(
+        domain=domain,
+        registered=True,
+        status=status,
+        expires_at=expires_at,
+        last_changed=last_changed,
+        registrar=registrar,
+        source="whois",
+    )
+
+
+def _epp_to_words(code: str) -> str:
+    """Turn an EPP code like ``pendingDelete`` into RDAP's ``pending delete``."""
+    return re.sub(r"(?<!^)(?=[A-Z])", " ", code).lower()
+
+
+def _parse_date(value: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
