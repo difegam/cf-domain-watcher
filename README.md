@@ -237,7 +237,15 @@ renewal price on top.
 
 ## Development
 
+Tooling follows [pixgen](https://github.com/difegam/pixgen): `ruff` (lint and format, config in
+`ruff.toml`), [`ty`](https://docs.astral.sh/ty/) (type checker, config in `pyproject.toml`),
+`pytest`, and [`prek`](https://github.com/j178/prek) git hooks. Install
+[`just`](https://github.com/casey/just) for the shortcuts below, or use the `uv run` commands.
+
 ```bash
-uv run pytest
-uv run ruff check . && uv run ruff format --check .
+just init          # uv sync --all-groups and install the git hooks
+just lint          # uv run ruff check --fix && uv run ruff format
+just type-check    # uv run ty check
+just test          # uv run pytest
+just check         # uv run prek run --all-files (every hook: ruff, ty, codespell, uv-secure, …)
 ```

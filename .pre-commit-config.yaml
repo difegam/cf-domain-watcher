@@ -1,0 +1,47 @@
+default_language_version:
+  python: python3.14
+exclude: ^(docs|\.venv)/
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: "v6.0.0"
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+      - id: check-ast
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=1000"]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: "v0.17.7"
+    hooks:
+      - id: ruff-check
+        args: ["--fix", "--config=./ruff.toml"]
+      - id: ruff-format
+
+  - repo: https://github.com/codespell-project/codespell
+    rev: v2.4.3
+    hooks:
+      - id: codespell
+        files: ^.*\.(py|md|ya?ml|toml)$
+
+  - repo: local
+    hooks:
+      - id: ty
+        name: ty
+        description: "ty static type checker"
+        entry: uv run ty check
+        language: system
+        types: [python]
+        pass_filenames: false
+        require_serial: true
+
+  - repo: https://github.com/owenlamont/uv-secure
+    rev: v0.17.2
+    hooks:
+      - id: uv-secure
+        description: "Scan uv.lock for dependencies with known vulnerabilities"

@@ -1,0 +1,104 @@
+# Ruff configuration (rule set adapted from github.com/difegam/pixgen)
+
+line-length = 100
+indent-width = 4
+target-version = "py314"
+show-fixes = true
+extend-exclude = ["__pycache__", "build", ".pytest_cache", ".vscode"]
+force-exclude = true
+
+src = ["src", "tests"]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = true
+docstring-code-line-length = "dynamic"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[lint]
+pydocstyle.convention = "google"
+
+# Rules: https://docs.astral.sh/ruff/rules/
+select = [
+    "A",     # builtins shadowing
+    "ANN",   # annotations
+    "ARG",   # unused arguments
+    "ASYNC", # async misuse
+    "B",     # bugbear
+    "BLE",   # blind except
+    "C4",    # comprehensions
+    "C90",   # McCabe complexity
+    "DTZ",   # naive datetime
+    "E",     # pycodestyle errors
+    "ERA",   # commented-out code
+    "EXE",   # executable files
+    "F",     # Pyflakes
+    "FA",    # future annotations
+    "FBT",   # boolean trap
+    "FLY",   # f-string conversion
+    "FURB",  # refurb
+    "G010",  # logging.warn
+    "I",     # isort
+    "ICN",   # import conventions
+    "INP",   # implicit namespace package
+    "ISC",   # implicit string concatenation
+    "LOG",   # logging
+    "N",     # naming
+    "PERF",  # performance
+    "PGH",   # pygrep-hooks
+    "PIE",   # miscellaneous
+    "PL",    # pylint
+    "PT",    # pytest style
+    "PTH",   # use pathlib
+    "Q",     # quotes
+    "RET",   # return statements
+    "RSE",   # raise
+    "RUF",   # Ruff-specific
+    "S",     # security
+    "SIM",   # simplify
+    "T20",   # print statements
+    "TC",    # type-checking imports
+    "TID",   # tidy imports
+    "UP",    # pyupgrade
+    "W",     # pycodestyle warnings
+    "YTT",   # sys.version
+]
+ignore = [
+    "A005",    # allow shadowing stdlib module names
+    "ANN001",  # exception context manager params
+    "ANN002",  # *args
+    "ANN003",  # **kwargs
+    "ANN204",  # special method return type
+    "ANN401",  # Any is needed for interop
+    "ARG001",  # unused function argument (false positives in decorators)
+    "COM812",  # trailing comma, conflicts with `ruff format`
+    "COM819",  # prohibited trailing comma, conflicts with `ruff format`
+    "ISC001",  # implicit string concat, conflicts with `ruff format`
+    "ISC002",  # multi-line implicit string concat, conflicts with `ruff format`
+    "ISC003",  # prefer explicit string concat over implicit concat
+    "N818",    # exception name suffix
+    "PLC0415", # deferred imports
+    "Q000",    # conflicts with the formatter's quote style
+    "Q001",
+    "Q002",
+    "Q003",
+    "RUF012",  # mutable class attributes
+    "W191",    # tab indentation, conflicts with formatter
+    "E111",    # conflicts with formatter
+    "E114",    # conflicts with formatter
+    "E117",    # conflicts with formatter
+    "PLR09",   # own complexity rules
+    "PLR2004", # magic values
+    "PLR6301", # no-self-use
+]
+fixable = ["ALL"]
+unfixable = []
+
+[lint.per-file-ignores]
+"tests/**" = ["ANN", "ARG", "E501", "S101", "T20"]
+"src/cf_domain_watcher/cli.py" = ["T201"] # the CLI prints its output
+
+[lint.flake8-type-checking]
+runtime-evaluated-base-classes = ["pydantic.BaseModel", "pydantic_settings.BaseSettings"]

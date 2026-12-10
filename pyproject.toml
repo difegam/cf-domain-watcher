@@ -21,15 +21,26 @@ cfdw = "cf_domain_watcher.cli:main"
 requires = ["uv_build>=0.13.8,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.uv]
+default-groups = ["dev"]
+
 [dependency-groups]
-dev = ["pytest>=9.2.0", "ruff>=0.17.7"]
+dev = [
+    "prek>=0.6.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-[tool.ruff]
-line-length = 100
-target-version = "py314"
+[tool.ty.src]
+include = ["src", "tests"]
 
-[tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+# Tests pass hand-written fakes to the real classes.
+[[tool.ty.overrides]]
+include = ["tests"]
+
+[tool.ty.overrides.rules]
+invalid-argument-type = "ignore"
