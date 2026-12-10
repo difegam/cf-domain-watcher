@@ -1,7 +1,7 @@
 [project]
 name = "cf-domain-register"
 version = "0.1.0"
-description = "Add your description here"
+description = "Watch a domain and register it through the Cloudflare Registrar API when it becomes available"
 readme = "README.md"
 authors = [
     { name = "Diego Gamboa", email = "difegam3@gmail.com" }
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
-cf-domain-register = "cf_domain_register:main"
+cf-domain-register = "cf_domain_register.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
@@ -27,3 +27,13 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.7",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

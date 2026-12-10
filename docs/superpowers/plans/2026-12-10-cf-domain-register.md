@@ -56,8 +56,14 @@ def test_settings_from_env(monkeypatch):
     s = Settings(_env_file=None)
     assert s.max_price == Decimal("12.50")
     assert s.dry_run is True and s.cf_sandbox is False
-    assert s.currency == "USD" and s.slow_interval == 43200 and s.medium_interval == 3600 and s.fast_interval == 30
+    assert (
+        s.currency == "USD"
+        and s.slow_interval == 43200
+        and s.medium_interval == 3600
+        and s.fast_interval == 30
+    )
     assert s.cf_api_token.get_secret_value() == "tok"
+
 
 def test_normalize_domain():
     assert normalize_domain(" BikeFitting.COM. ") == "bikefitting.com"
