@@ -31,3 +31,24 @@ class TestNormalizeDomain:
     )
     def test_normalizes(self, raw, expected):
         assert normalize_domain(raw) == expected
+
+
+class TestOptionalSettings:
+    def test_cloudflare_settings_are_optional(self, monkeypatch):
+        for name in ("CFDW_CF_API_TOKEN", "CFDW_CF_ACCOUNT_ID", "CFDW_MAX_PRICE"):
+            monkeypatch.delenv(name, raising=False)
+        s = Settings(_env_file=None)
+        assert s.cf_api_token is None
+        assert s.max_price is None
+        assert s.missing_for_purchase() == [
+            "CFDW_CF_API_TOKEN",
+            "CFDW_CF_ACCOUNT_ID",
+            "CFDW_MAX_PRICE",
+        ]
+
+    def test_email_recipients_split_on_commas(self):
+        s = Settings(_env_file=None, email_to=" a@x.io, b@x.io ,")
+        assert s.email_recipients() == ["a@x.io", "b@x.io"]
+
+    def test_heartbeat_defaults_to_weekly(self):
+        assert Settings(_env_file=None).heartbeat_interval == 604800

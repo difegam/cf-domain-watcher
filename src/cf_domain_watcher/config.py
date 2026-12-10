@@ -16,11 +16,13 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="CFDW_", env_file=".env", extra="ignore")
 
-    cf_api_token: SecretStr = Field(description="Cloudflare API token (Registrar Domains Admin).")
-    cf_account_id: str = Field(description="Cloudflare account ID.")
+    cf_api_token: SecretStr | None = Field(
+        default=None, description="Cloudflare API token (Registrar Domains Admin)."
+    )
+    cf_account_id: str | None = Field(default=None, description="Cloudflare account ID.")
     cf_sandbox: bool = Field(default=False, description="Use the Registrar sandbox.")
 
-    max_price: Decimal = Field(description="Highest first-year price to pay.")
+    max_price: Decimal | None = Field(default=None, description="Highest first-year price to pay.")
     currency: str = Field(default="USD", description="Currency that max_price is in.")
     dry_run: bool = Field(default=True, description="Report what would be bought, buy nothing.")
     years: int = Field(default=1, ge=1, le=10, description="Registration term in years.")
@@ -41,8 +43,25 @@ class Settings(BaseSettings):
     smtp_port: int = Field(default=587, description="SMTP port (STARTTLS).")
     smtp_user: str | None = Field(default=None, description="SMTP username.")
     smtp_password: SecretStr | None = Field(default=None, description="SMTP password.")
-    smtp_from: str | None = Field(default=None, description="Sender address.")
-    smtp_to: str | None = Field(default=None, description="Recipient address.")
+    resend_api_key: SecretStr | None = Field(default=None, description="Resend API key (re_...).")
+    email_from: str | None = Field(default=None, description="Sender address for email alerts.")
+    email_to: str | None = Field(default=None, description="Comma-separated recipient addresses.")
+    heartbeat_interval: float = Field(
+        default=604800, ge=0, description="Seconds between 'still watching' messages; 0 = off."
+    )
+
+    def email_recipients(self) -> list[str]:
+        """Return the ``email_to`` addresses as a list."""
+        return [a.strip() for a in (self.email_to or "").split(",") if a.strip()]
+
+    def missing_for_purchase(self) -> list[str]:
+        """Name the settings ``watch`` needs that are not set."""
+        required = {
+            "CFDW_CF_API_TOKEN": self.cf_api_token,
+            "CFDW_CF_ACCOUNT_ID": self.cf_account_id,
+            "CFDW_MAX_PRICE": self.max_price,
+        }
+        return [name for name, value in required.items() if value is None]
 
 
 def normalize_domain(domain: str) -> str:
