@@ -1,0 +1,7 @@
+services:
+  watcher:
+    build: .
+    env_file: .env
+    command: ["watch", "bikefitting.com"]
+    restart: unless-stopped
+    init: true
