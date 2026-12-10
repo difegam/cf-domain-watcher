@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Final
 import httpx
 
 if TYPE_CHECKING:
-    from cf_domain_register.config import Settings
+    from cf_domain_watcher.config import Settings
 
 __all__: list[str] = ["Notifier"]
 

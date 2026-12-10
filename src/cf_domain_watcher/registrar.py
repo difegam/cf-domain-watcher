@@ -13,7 +13,7 @@ from cloudflare import Cloudflare
 from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
-    from cf_domain_register.config import Settings
+    from cf_domain_watcher.config import Settings
 
 __all__: list[str] = [
     "Availability",

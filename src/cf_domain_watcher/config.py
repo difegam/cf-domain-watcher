@@ -1,4 +1,4 @@
-"""Load runtime configuration from ``CFDR_*`` environment variables or a ``.env`` file.
+"""Load runtime configuration from ``CFDW_*`` environment variables or a ``.env`` file.
 
 Exports ``Settings`` and ``normalize_domain``.
 """
@@ -14,7 +14,7 @@ __all__: list[str] = ["Settings", "normalize_domain"]
 class Settings(BaseSettings):
     """Configuration for the watcher and the ``info`` command."""
 
-    model_config = SettingsConfigDict(env_prefix="CFDR_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="CFDW_", env_file=".env", extra="ignore")
 
     cf_api_token: SecretStr = Field(description="Cloudflare API token (Registrar Domains Admin).")
     cf_account_id: str = Field(description="Cloudflare account ID.")

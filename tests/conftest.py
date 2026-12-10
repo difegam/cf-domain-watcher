@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from cf_domain_register.config import Settings
+from cf_domain_watcher.config import Settings
 
 
 def make_settings(**overrides) -> Settings:

@@ -16,5 +16,5 @@ COPY --from=builder --chown=app:app /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 USER app
 WORKDIR /home/app
-ENTRYPOINT ["cf-domain-register"]
+ENTRYPOINT ["cf-domain-watcher"]
 CMD ["--help"]

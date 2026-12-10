@@ -2,7 +2,7 @@ import smtplib
 
 import httpx
 
-from cf_domain_register.notify import Notifier
+from cf_domain_watcher.notify import Notifier
 
 
 class _FakeSMTP:

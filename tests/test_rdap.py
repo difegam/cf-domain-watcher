@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from cf_domain_register.rdap import fetch_rdap
+from cf_domain_watcher.rdap import fetch_rdap
 
 _RDAP = {
     "ldhName": "BIKEFITTING.COM",

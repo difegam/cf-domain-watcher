@@ -5,9 +5,9 @@ import cloudflare
 import httpx
 import pytest
 
-from cf_domain_register.rdap import RdapInfo
-from cf_domain_register.registrar import Availability, RegState
-from cf_domain_register.watcher import Watcher
+from cf_domain_watcher.rdap import RdapInfo
+from cf_domain_watcher.registrar import Availability, RegState
+from cf_domain_watcher.watcher import Watcher
 
 D = "bikefitting.com"
 _PAST = datetime(2000, 1, 1, tzinfo=UTC)

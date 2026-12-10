@@ -15,16 +15,16 @@ import httpx
 from cyclopts import App
 from pydantic import ValidationError
 
-from cf_domain_register.config import Settings, normalize_domain
-from cf_domain_register.notify import Notifier
-from cf_domain_register.rdap import fetch_rdap
-from cf_domain_register.registrar import decide, make_registrar
-from cf_domain_register.watcher import Watcher
+from cf_domain_watcher.config import Settings, normalize_domain
+from cf_domain_watcher.notify import Notifier
+from cf_domain_watcher.rdap import fetch_rdap
+from cf_domain_watcher.registrar import decide, make_registrar
+from cf_domain_watcher.watcher import Watcher
 
 __all__: list[str] = ["app", "main"]
 
 _HTTP_TIMEOUT_SECONDS: Final = 20.0
-_USER_AGENT: Final = "cf-domain-register"
+_USER_AGENT: Final = "cf-domain-watcher"
 _EXIT_CONFIG: Final = 2
 _EXIT_INTERRUPTED: Final = 130
 _IDLE_SECONDS: Final = 86400
@@ -32,7 +32,7 @@ _IDLE_SECONDS: Final = 86400
 logger = logging.getLogger(__name__)
 
 app = App(
-    name="cf-domain-register",
+    name="cf-domain-watcher",
     help="Watch domains and register them through Cloudflare when they become available.",
     result_action="return_value",
 )
@@ -89,11 +89,11 @@ def watch(
     domains
         Domains to watch, e.g. bikefitting.com.
     max_price
-        Override CFDR_MAX_PRICE.
+        Override CFDW_MAX_PRICE.
     dry_run
-        Override CFDR_DRY_RUN. Use --no-dry-run to arm real purchases.
+        Override CFDW_DRY_RUN. Use --no-dry-run to arm real purchases.
     sandbox
-        Override CFDR_CF_SANDBOX (Cloudflare Registrar sandbox).
+        Override CFDW_CF_SANDBOX (Cloudflare Registrar sandbox).
     """
     names = _domain_names(domains)
     settings = _load_settings()
@@ -126,7 +126,7 @@ def watch(
 
 
 def main() -> None:
-    """Entry point for the ``cf-domain-register`` script."""
+    """Entry point for the ``cf-domain-watcher`` script."""
     logging.basicConfig(
         stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
@@ -142,7 +142,7 @@ def _load_settings() -> Settings | None:
     try:
         return Settings()
     except ValidationError as e:
-        missing = ", ".join(f"CFDR_{'_'.join(map(str, err['loc'])).upper()}" for err in e.errors())
+        missing = ", ".join(f"CFDW_{'_'.join(map(str, err['loc'])).upper()}" for err in e.errors())
         print(f"Invalid or missing settings: {missing}", file=sys.stderr)
         return None
 

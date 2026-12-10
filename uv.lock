@@ -43,7 +43,7 @@ wheels = [
 ]
 
 [[package]]
-name = "cf-domain-register"
+name = "cf-domain-watcher"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

@@ -2,14 +2,14 @@ from decimal import Decimal
 
 import pytest
 
-from cf_domain_register.config import Settings, normalize_domain
+from cf_domain_watcher.config import Settings, normalize_domain
 
 
 class TestSettings:
     def test_reads_env_and_applies_defaults(self, monkeypatch):
-        monkeypatch.setenv("CFDR_CF_API_TOKEN", "tok")
-        monkeypatch.setenv("CFDR_CF_ACCOUNT_ID", "acc")
-        monkeypatch.setenv("CFDR_MAX_PRICE", "12.50")
+        monkeypatch.setenv("CFDW_CF_API_TOKEN", "tok")
+        monkeypatch.setenv("CFDW_CF_ACCOUNT_ID", "acc")
+        monkeypatch.setenv("CFDW_MAX_PRICE", "12.50")
         s = Settings(_env_file=None)
         assert s.max_price == Decimal("12.50")
         assert s.dry_run is True

@@ -3,16 +3,16 @@ from decimal import Decimal
 
 import pytest
 
-from cf_domain_register import cli
+from cf_domain_watcher import cli
 
 
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.chdir("/")  # keep a developer's .env out of the test
-    monkeypatch.setenv("CFDR_CF_API_TOKEN", "tok")
-    monkeypatch.setenv("CFDR_CF_ACCOUNT_ID", "acc")
-    monkeypatch.setenv("CFDR_MAX_PRICE", "15")
-    monkeypatch.setenv("CFDR_DRY_RUN", "true")
+    monkeypatch.setenv("CFDW_CF_API_TOKEN", "tok")
+    monkeypatch.setenv("CFDW_CF_ACCOUNT_ID", "acc")
+    monkeypatch.setenv("CFDW_MAX_PRICE", "15")
+    monkeypatch.setenv("CFDW_DRY_RUN", "true")
 
 
 class _FakeWatcher:
@@ -50,10 +50,10 @@ class TestCli:
 
     def test_missing_settings_exit_code_2(self, monkeypatch, capsys):
         monkeypatch.chdir("/")
-        for name in ("CFDR_CF_API_TOKEN", "CFDR_CF_ACCOUNT_ID", "CFDR_MAX_PRICE"):
+        for name in ("CFDW_CF_API_TOKEN", "CFDW_CF_ACCOUNT_ID", "CFDW_MAX_PRICE"):
             monkeypatch.delenv(name, raising=False)
         assert cli.app(["watch", "a.com"]) == 2
-        assert "CFDR_CF_API_TOKEN" in capsys.readouterr().err
+        assert "CFDW_CF_API_TOKEN" in capsys.readouterr().err
 
     def test_watch_without_domains_exit_code_2(self, env, capsys):
         assert cli.app(["watch"]) == 2

@@ -13,13 +13,13 @@ from typing import TYPE_CHECKING, Final
 import cloudflare
 import httpx
 
-from cf_domain_register.registrar import Decision, decide
+from cf_domain_watcher.registrar import Decision, decide
 
 if TYPE_CHECKING:
-    from cf_domain_register.config import Settings
-    from cf_domain_register.notify import Notifier
-    from cf_domain_register.rdap import RdapInfo
-    from cf_domain_register.registrar import Availability, Registrar, RegState
+    from cf_domain_watcher.config import Settings
+    from cf_domain_watcher.notify import Notifier
+    from cf_domain_watcher.rdap import RdapInfo
+    from cf_domain_watcher.registrar import Availability, Registrar, RegState
 
 __all__: list[str] = ["Watcher"]
 

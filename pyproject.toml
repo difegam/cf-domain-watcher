@@ -1,5 +1,5 @@
 [project]
-name = "cf-domain-register"
+name = "cf-domain-watcher"
 version = "0.1.0"
 description = "Watch a domain and register it through the Cloudflare Registrar API when it becomes available"
 readme = "README.md"
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
-cf-domain-register = "cf_domain_register.cli:main"
+cf-domain-watcher = "cf_domain_watcher.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cf_domain_register.registrar import Availability, Decision, Registrar, decide
+from cf_domain_watcher.registrar import Availability, Decision, Registrar, decide
 
 
 def _avail(*, registrable=True, tier="standard", reason=None, currency="USD", price="8.57"):
