@@ -28,14 +28,89 @@ deletion. A polling script will often lose that race, so place a backorder there
 is yours, recovering it through the current registrar during grace or redemption is far more
 reliable than catching it.
 
-## Cloudflare prerequisites
+## Cloudflare setup
 
-1. An API token with the **Registrar Domains Admin** permission (account-scoped), and your account ID.
-2. A default payment method in the dashboard (Billing → Payment info).
-3. A default registrant contact and the accepted registration agreement (Domain Registration →
-   Registrations). The watcher registers with these contacts.
+You need four things from Cloudflare: your account ID, an API token, a payment method and a default
+registrant contact. Registrations are charged immediately and are **non-refundable**. The API can't
+buy premium domains. The Registrar API is in beta, and not every TLD can be registered through it
+yet.
 
-Registrations are charged immediately and are **non-refundable**. The API can't buy premium domains.
+### 1. Find your account ID
+
+Either of these works:
+
+- Open [Account home](https://dash.cloudflare.com/?to=/:account/home), press **Search** (or
+  `Cmd/Ctrl + K`), type `Copy account ID` and select the result.
+- Go to **Workers & Pages** and use the copy button next to **Account ID** under **Account Details**.
+
+Put it in `.env` as `CFDW_CF_ACCOUNT_ID`.
+
+### 2. Create a user API token
+
+Use a **user** API token (it starts with `cfut_`). Cloudflare's
+[compatibility matrix](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/#compatibility-matrix)
+says account-owned tokens (`cfat_…`) don't support the Registrar API yet.
+
+1. Open the API tokens page. Which path you see depends on your dashboard:
+   - **Classic view:** **My Profile** > **API Tokens**
+     ([direct link](https://dash.cloudflare.com/profile/api-tokens)).
+   - **New Settings view:** **Manage account** > **Settings** (or your profile icon > **Settings**),
+     then **User settings** > **API credentials** > **API tokens**.
+2. Select **Create token**.
+3. Name it, for example `cf-domain-watcher`.
+4. Select **Start from scratch**, then **Start with an Account policy**.
+5. Set up the policy:
+
+   | Policy | Resources | Permission | Access |
+   | --- | --- | --- | --- |
+   | Account | **Include** your account (not "All accounts") | **Registrar Domains** | **Edit** |
+
+   The API reference calls this permission `Registrar Domains Admin`. **Read** can check
+   availability but can't buy.
+6. Optional but recommended:
+   - **Token expiration:** a date after you expect the domain to drop. For a `.com` that expired on
+     2026-12-14, that's about March 2027.
+   - **Client IP address filtering:** **Allow** only the public IP of the machine running the
+     watcher.
+7. Select **Continue to summary**, check the **Summary** tab, then select **Create token**.
+8. Copy the token now, because Cloudflare shows it only once. Put it in `.env` as
+   `CFDW_CF_API_TOKEN`. Never commit `.env`; it's already in `.gitignore` and `.dockerignore`.
+
+### 3. Verify the token
+
+```bash
+curl "https://api.cloudflare.com/client/v4/user/tokens/verify" \
+  --header "Authorization: Bearer <YOUR_TOKEN>"
+```
+
+A working token returns `"status": "active"` and "This API Token is valid and active".
+
+### 4. Payment method and registrant contact
+
+Replace `<ACCOUNT_ID>` in these links with your account ID:
+
+- Add a default payment method at `https://dash.cloudflare.com/<ACCOUNT_ID>/billing/payment-info`.
+- Set a default registrant contact and accept the Domain Registration Agreement at
+  `https://dash.cloudflare.com/<ACCOUNT_ID>/domains/registrations`.
+
+The watcher registers domains with these contacts and charges that payment method.
+
+### 5. Smoke test
+
+```bash
+uv run cf-domain-watcher info bikefitting.com
+uv run cf-domain-watcher watch some-unused-name-123.com --sandbox --no-dry-run --max-price 50
+```
+
+The first command shows registry status, Cloudflare's price and the buy decision. The second runs
+a full purchase against Cloudflare's Registrar sandbox, so nothing is charged. An authentication
+error means the token is missing **Registrar Domains** > **Edit**, or the account ID is wrong.
+
+Sources: [Create API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/),
+[Account API tokens](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/),
+[Registrar API](https://developers.cloudflare.com/registrar/registrar-api/),
+[Create Registration reference](https://developers.cloudflare.com/api/resources/registrar/subresources/registrations/methods/create/),
+[Find account and zone IDs](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/).
 
 ## Configuration
 
