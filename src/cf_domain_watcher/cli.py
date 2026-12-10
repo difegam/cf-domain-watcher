@@ -1,9 +1,8 @@
-"""Command-line interface: ``info`` reports on domains, ``watch`` buys them when possible.
+"""Command-line interface: ``info`` reports, ``monitor`` alerts, ``watch`` alerts and buys.
 
 Exports ``app`` and ``main``.
 """
 
-import functools
 import logging
 import sys
 import time
@@ -17,8 +16,8 @@ from pydantic import ValidationError
 
 from cf_domain_watcher.config import Settings, normalize_domain
 from cf_domain_watcher.notify import Notifier
-from cf_domain_watcher.rdap import fetch_rdap
 from cf_domain_watcher.registrar import decide, make_registrar
+from cf_domain_watcher.registry import Registry, RegistryError
 from cf_domain_watcher.watcher import Watcher
 
 __all__: list[str] = ["app", "main"]
@@ -33,14 +32,14 @@ logger = logging.getLogger(__name__)
 
 app = App(
     name="cf-domain-watcher",
-    help="Watch domains and register them through Cloudflare when they become available.",
+    help="Monitor domains in the registry and register them through Cloudflare when they drop.",
     result_action="return_value",
 )
 
 
 @app.command
 def info(*domains: str) -> int:
-    """Show registry (RDAP) status and Cloudflare availability and price.
+    """Show registry status (RDAP/WHOIS) and, if configured, Cloudflare availability and price.
 
     Parameters
     ----------
@@ -51,21 +50,16 @@ def info(*domains: str) -> int:
     settings = _load_settings()
     if settings is None or not names:
         return _EXIT_CONFIG
+    cloudflare_ready = not settings.missing_for_purchase()
     with _http_client() as http:
-        availability = make_registrar(settings).check(names)
+        registry = Registry(http)
+        availability = make_registrar(settings).check(names) if cloudflare_ready else {}
         for name in names:
             print(name)
-            try:
-                record = fetch_rdap(name, http)
-            except httpx.HTTPError as e:
-                print(f"  registry:   lookup failed ({e})")
-            else:
-                if record is None:
-                    print("  registry:   not found (deleted / released)")
-                else:
-                    print(f"  registry:   {', '.join(record.status) or 'no status'}")
-                    print(f"  expires:    {record.expires_at}")
-                    print(f"  registrar:  {record.registrar}")
+            _print_registry(registry, name)
+            if not cloudflare_ready:
+                print("  cloudflare: not configured (set CFDW_CF_* and CFDW_MAX_PRICE)")
+                continue
             a = availability[name]
             price = f"{a.price} {a.currency}" if a.price is not None else "-"
             decision = decide(a, max_price=settings.max_price, currency=settings.currency)
@@ -76,13 +70,32 @@ def info(*domains: str) -> int:
 
 
 @app.command
+def monitor(*domains: str) -> int:
+    """Watch the registry and alert when a domain changes state or drops. Never buys.
+
+    Needs no Cloudflare credentials. Configure CFDW_NOTIFY_URL, Resend or SMTP for alerts.
+
+    Parameters
+    ----------
+    domains
+        Domains to monitor, e.g. example.com.
+    """
+    names = _domain_names(domains)
+    settings = _load_settings()
+    if settings is None or not names:
+        return _EXIT_CONFIG
+    logger.warning("monitoring %s (alerts only)", ", ".join(names))
+    return _run(settings, names, buy=False)
+
+
+@app.command
 def watch(
     *domains: str,
     max_price: Decimal | None = None,
     dry_run: bool | None = None,
     sandbox: bool | None = None,
 ) -> int:
-    """Watch domains and register each one as soon as it is available within budget.
+    """Monitor domains and register each one as soon as it is available within budget.
 
     Parameters
     ----------
@@ -101,6 +114,10 @@ def watch(
         return _EXIT_CONFIG
     overrides = {"max_price": max_price, "dry_run": dry_run, "cf_sandbox": sandbox}
     settings = settings.model_copy(update={k: v for k, v in overrides.items() if v is not None})
+    missing = settings.missing_for_purchase()
+    if missing:
+        print(f"watch needs: {', '.join(missing)} (or use 'monitor')", file=sys.stderr)
+        return _EXIT_CONFIG
     mode = "DRY RUN (nothing will be bought)" if settings.dry_run else "ARMED (will buy)"
     logger.warning(
         "watching %s | %s | max %s %s | sandbox=%s",
@@ -110,12 +127,16 @@ def watch(
         settings.currency,
         settings.cf_sandbox,
     )
+    return _run(settings, names, buy=True)
+
+
+def _run(settings: Settings, names: list[str], *, buy: bool) -> int:
     with _http_client() as http:
         watcher = Watcher(
             settings,
-            make_registrar(settings),
+            Registry(http),
             Notifier(settings, http),
-            functools.partial(fetch_rdap, http=http),
+            registrar=make_registrar(settings) if buy else None,
         )
         try:
             watcher.run(names)
@@ -123,6 +144,21 @@ def watch(
         except KeyboardInterrupt:
             return _EXIT_INTERRUPTED
     return 0
+
+
+def _print_registry(registry: Registry, name: str) -> None:
+    try:
+        record = registry.lookup(name)
+    except RegistryError as e:
+        print(f"  registry:   lookup failed ({e.reason})")
+        return
+    if not record.registered:
+        print(f"  registry:   not registered ({record.source})")
+        return
+    print(f"  registry:   {', '.join(record.status) or 'no status'} ({record.source})")
+    print(f"  expires:    {record.expires_at}")
+    print(f"  changed:    {record.last_changed}")
+    print(f"  registrar:  {record.registrar}")
 
 
 def main() -> None:

@@ -1,31 +1,32 @@
-"""Watch domains and register them through Cloudflare once they can be bought within budget.
+"""Watch domains in the registry and, optionally, buy them through Cloudflare once they drop.
 
-Exports ``Watcher``. Each ``tick`` reads the registry status (RDAP), checks Cloudflare
-availability, buys when ``decide`` says so, and follows submitted registrations to the end.
+Exports ``Watcher``. Each ``tick`` follows submitted registrations, checks Cloudflare and buys
+when ``decide`` says so (watch mode only), then reads the registry (RDAP/WHOIS) and alerts on
+every transition: pending delete, dropped, re-registered, or any other status change.
 """
 
 import logging
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
 import cloudflare
-import httpx
 
 from cf_domain_watcher.registrar import Decision, decide
+from cf_domain_watcher.registry import RegistryError
 
 if TYPE_CHECKING:
     from cf_domain_watcher.config import Settings
     from cf_domain_watcher.notify import Notifier
-    from cf_domain_watcher.rdap import RdapInfo
     from cf_domain_watcher.registrar import Availability, Registrar, RegState
+    from cf_domain_watcher.registry import Registry, RegistryInfo
 
 __all__: list[str] = ["Watcher"]
 
-_DELETED: Final = "deleted"
-_FAST_STATUSES: Final = ("pending delete",)
+_PENDING_DELETE: Final = "pending delete"
 _MEDIUM_STATUSES: Final = ("redemption period", "auto renew period")
+_PENDING_DELETE_DAYS: Final = 5
 _TERMINAL: Final = {
     "succeeded": "bought",
     "failed": "registration failed",
@@ -35,34 +36,49 @@ _TERMINAL: Final = {
 logger = logging.getLogger(__name__)
 
 
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
 class Watcher:
-    """Poll a set of domains until each one is bought or finally refused."""
+    """Poll a set of domains, alert on registry changes and, with a registrar, buy them."""
 
     def __init__(
         self,
         settings: Settings,
-        registrar: Registrar,
+        registry: Registry,
         notifier: Notifier,
-        rdap: Callable[[str], RdapInfo | None],
         *,
+        registrar: Registrar | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        now: Callable[[], datetime] = _utcnow,
     ) -> None:
         self._settings = settings
-        self._registrar = registrar
+        self._registry = registry
         self._notifier = notifier
-        self._rdap = rdap
+        self._registrar = registrar
         self._sleep = sleep
-        self._status: dict[str, str] = {}
+        self._now = now
+        self._info: dict[str, RegistryInfo] = {}
         self._interval: dict[str, float] = {}
         self._decision: dict[str, Decision] = {}
         self._submitted: set[str] = set()
         self.done: set[str] = set()
 
-    def run(self, domains: list[str]) -> None:
-        """Tick until every domain is done, sleeping the interval each tick returns."""
+    def run(self, domains: list[str], *, max_ticks: int | None = None) -> None:
+        """Tick until every domain is done (or ``max_ticks``), sending alive messages."""
+        domains = list(dict.fromkeys(domains))
+        self._notifier.send("watcher started", self._startup_summary(domains))
+        heartbeat = self._settings.heartbeat_interval
+        next_heartbeat = self._now() + timedelta(seconds=heartbeat) if heartbeat else None
+        ticks = 0
         while True:
             interval = self.tick(domains)
-            if self.done.issuperset(domains):
+            ticks += 1
+            if next_heartbeat is not None and self._now() >= next_heartbeat:
+                self._notifier.send("still watching", self._status_summary(domains))
+                next_heartbeat = self._now() + timedelta(seconds=heartbeat)
+            if self.done.issuperset(domains) or (max_ticks is not None and ticks >= max_ticks):
                 return
             logger.info("next check in %.0fs", interval)
             self._sleep(interval)
@@ -70,12 +86,12 @@ class Watcher:
     def tick(self, domains: list[str]) -> float:
         """Run one pass over the active domains and return the seconds until the next pass."""
         active = [d for d in dict.fromkeys(domains) if d not in self.done]
-        for domain in [d for d in active if d in self._submitted]:
-            self._follow(domain)
-
-        candidates = [d for d in active if d not in self._submitted]
-        if candidates:
-            self._consider(candidates)
+        if self._registrar is not None:
+            for domain in [d for d in active if d in self._submitted]:
+                self._follow(domain)
+            candidates = [d for d in active if d not in self._submitted]
+            if candidates:
+                self._consider(candidates)
 
         for domain in active:
             self._observe_registry(domain)
@@ -83,25 +99,65 @@ class Watcher:
         remaining = [d for d in active if d not in self.done]
         return min((self._next_interval(d) for d in remaining), default=0.0)
 
+    # Registry -------------------------------------------------------------------------------
+
     def _observe_registry(self, domain: str) -> None:
         try:
-            info = self._rdap(domain)
-            interval = self._interval_for(info)
-        except httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError:
-            logger.exception("%s: RDAP lookup failed", domain)
+            info = self._registry.lookup(domain)
+        except RegistryError:
+            logger.exception("%s: registry lookup failed", domain)
             self._interval.setdefault(domain, self._settings.medium_interval)
             return
-        key = _DELETED if info is None else ",".join(sorted(info.status))
-        self._interval[domain] = interval
-        if self._status.get(domain) != key:
-            self._status[domain] = key
+        previous = self._info.get(domain)
+        if previous is not None and previous.registered and not info.registered:
+            if not self._announce_drop(domain, previous):
+                self._interval[domain] = self._settings.fast_interval
+                return
+        else:
+            self._announce_change(domain, previous, info)
+        self._info[domain] = info
+        self._interval[domain] = self._interval_for(info)
+
+    def _announce_drop(self, domain: str, previous: RegistryInfo) -> bool:
+        confirmed = self._registry.confirm_unregistered(domain)
+        if confirmed is False:
+            logger.warning("%s: registry says gone but WHOIS disagrees; rechecking", domain)
+            return False
+        body = f"last registrar: {previous.registrar}; expiry was {previous.expires_at}"
+        if confirmed is None:
+            body += " (WHOIS confirm unavailable)"
+        self._notifier.send(f"DROPPED: {domain} is available to register", body, urgent=True)
+        return True
+
+    def _announce_change(
+        self, domain: str, previous: RegistryInfo | None, info: RegistryInfo
+    ) -> None:
+        if not info.registered:
+            if previous is None:
+                self._notifier.send(f"{domain} is not registered", f"source: {info.source}")
+            return
+        if previous is not None and not previous.registered:
+            self._notifier.send(f"{domain} was registered", _describe(info))
+            return
+        if previous is not None and _key(previous) == _key(info):
+            return
+        newly_pending = _PENDING_DELETE in info.status and (
+            previous is None or _PENDING_DELETE not in previous.status
+        )
+        if newly_pending:
+            drop = (info.last_changed or self._now()) + timedelta(days=_PENDING_DELETE_DAYS)
+            subject = f"PENDING DELETE: {domain} drops around {drop:%Y-%m-%d}"
+            self._notifier.send(subject, _describe(info), urgent=True)
+        else:
             self._notifier.send(f"{domain}: registry status", _describe(info))
 
-    def _interval_for(self, info: RdapInfo | None) -> float:
+    def _interval_for(self, info: RegistryInfo) -> float:
         s = self._settings
-        if info is None or any(st in _FAST_STATUSES for st in info.status):
+        if not info.registered:
+            return s.fast_interval if self._registrar is not None else s.medium_interval
+        if _PENDING_DELETE in info.status:
             return s.fast_interval
-        expired = info.expires_at is not None and info.expires_at < datetime.now(UTC)
+        expired = info.expires_at is not None and info.expires_at < self._now()
         if expired or any(st in _MEDIUM_STATUSES for st in info.status):
             return s.medium_interval
         return s.slow_interval
@@ -110,6 +166,8 @@ class Watcher:
         if domain in self._submitted:
             return self._settings.fast_interval
         return self._interval.get(domain, self._settings.slow_interval)
+
+    # Cloudflare -----------------------------------------------------------------------------
 
     def _consider(self, domains: list[str]) -> None:
         try:
@@ -150,6 +208,7 @@ class Watcher:
             self._notifier.send(
                 f"{domain}: registration outcome unknown",
                 "the request errored; following the registration status from now on",
+                urgent=True,
             )
             return
         self._handle(domain, state)
@@ -169,11 +228,40 @@ class Watcher:
             return
         self.done.add(domain)
         detail = state.error or state.context or ""
-        self._notifier.send(f"{domain}: {outcome}", f"state={state.state} {detail}".strip())
+        self._notifier.send(
+            f"{domain}: {outcome}", f"state={state.state} {detail}".strip(), urgent=True
+        )
+
+    # Summaries ------------------------------------------------------------------------------
+
+    def _startup_summary(self, domains: list[str]) -> str:
+        s = self._settings
+        if self._registrar is None:
+            mode = "monitor (alerts only)"
+        else:
+            mode = "watch, dry run" if s.dry_run else "watch, ARMED (will buy)"
+        intervals = f"{s.slow_interval:.0f}s / {s.medium_interval:.0f}s / {s.fast_interval:.0f}s"
+        return f"domains: {', '.join(domains)}; mode: {mode}; checks every {intervals}"
+
+    def _status_summary(self, domains: list[str]) -> str:
+        lines = []
+        for domain in domains:
+            info = self._info.get(domain)
+            if domain in self.done:
+                lines.append(f"{domain}: finished")
+            elif info is None:
+                lines.append(f"{domain}: no registry answer yet")
+            else:
+                lines.append(f"{domain}: {_describe(info)}")
+        return "\n".join(lines)
 
 
-def _describe(info: RdapInfo | None) -> str:
-    if info is None:
-        return "not found in the registry (deleted / released)"
+def _key(info: RegistryInfo) -> str:
+    return ",".join(sorted(info.status))
+
+
+def _describe(info: RegistryInfo) -> str:
+    if not info.registered:
+        return f"not registered ({info.source})"
     status = ", ".join(info.status) or "none"
-    return f"status: {status}; expires: {info.expires_at}; registrar: {info.registrar}"
+    return f"status {status}; expires {info.expires_at}; registrar {info.registrar} ({info.source})"

@@ -4,11 +4,20 @@ from decimal import Decimal
 import pytest
 
 from cf_domain_watcher import cli
+from cf_domain_watcher.registry import RegistryInfo
+
+_CF_VARS = ("CFDW_CF_API_TOKEN", "CFDW_CF_ACCOUNT_ID", "CFDW_MAX_PRICE")
 
 
 @pytest.fixture
-def env(monkeypatch):
+def no_cf_env(monkeypatch):
     monkeypatch.chdir("/")  # keep a developer's .env out of the test
+    for name in _CF_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def env(no_cf_env, monkeypatch):
     monkeypatch.setenv("CFDW_CF_API_TOKEN", "tok")
     monkeypatch.setenv("CFDW_CF_ACCOUNT_ID", "acc")
     monkeypatch.setenv("CFDW_MAX_PRICE", "15")
@@ -18,43 +27,74 @@ def env(monkeypatch):
 class _FakeWatcher:
     captured = []
 
-    def __init__(self, settings, registrar, notifier, rdap, **_kwargs):
-        _FakeWatcher.captured.append((settings, rdap))
+    def __init__(self, settings, registry, notifier, *, registrar=None, **_kwargs):
+        _FakeWatcher.captured.append((settings, registrar))
 
     def run(self, domains):
         _FakeWatcher.captured.append(domains)
 
 
-class TestCli:
+class _FakeRegistry:
+    def __init__(self, http):
+        pass
+
+    def lookup(self, domain):
+        return RegistryInfo(domain=domain, registered=False, source="whois")
+
+
+@pytest.fixture
+def fakes(monkeypatch):
+    _FakeWatcher.captured = []
+    monkeypatch.setattr(cli, "Watcher", _FakeWatcher)
+    monkeypatch.setattr(cli, "Registry", _FakeRegistry)
+    monkeypatch.setattr(cli, "make_registrar", lambda _settings: "registrar")
+    monkeypatch.setattr(cli, "_idle", lambda: _FakeWatcher.captured.append("idle"))
+
+
+class TestHelp:
     def test_help_lists_commands(self, capsys):
         with contextlib.suppress(SystemExit):
             cli.app(["--help"])
         out = capsys.readouterr().out
-        assert "info" in out
-        assert "watch" in out
+        for command in ("info", "monitor", "watch"):
+            assert command in out
 
-    def test_watch_flags_override_settings(self, env, monkeypatch):
-        _FakeWatcher.captured = []
-        monkeypatch.setattr(cli, "Watcher", _FakeWatcher)
-        monkeypatch.setattr(cli, "make_registrar", lambda _settings: object())
-        monkeypatch.setattr(cli, "_idle", lambda: _FakeWatcher.captured.append("idle"))
+
+class TestWatch:
+    def test_flags_override_settings(self, env, fakes):
         result = cli.app(
             ["watch", " Example.com ", "example.com", "--no-dry-run", "--max-price", "9"]
         )
-        settings, _rdap = _FakeWatcher.captured[0]
+        settings, registrar = _FakeWatcher.captured[0]
         assert settings.dry_run is False
         assert settings.max_price == Decimal("9")
+        assert registrar == "registrar"
         assert _FakeWatcher.captured[1] == ["example.com"]
         assert _FakeWatcher.captured[2] == "idle"
         assert result == 0
 
-    def test_missing_settings_exit_code_2(self, monkeypatch, capsys):
-        monkeypatch.chdir("/")
-        for name in ("CFDW_CF_API_TOKEN", "CFDW_CF_ACCOUNT_ID", "CFDW_MAX_PRICE"):
-            monkeypatch.delenv(name, raising=False)
+    def test_missing_cloudflare_settings_exit_code_2(self, no_cf_env, fakes, capsys):
         assert cli.app(["watch", "a.com"]) == 2
-        assert "CFDW_CF_API_TOKEN" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "CFDW_CF_API_TOKEN" in err
+        assert _FakeWatcher.captured == []
 
-    def test_watch_without_domains_exit_code_2(self, env, capsys):
+    def test_without_domains_exit_code_2(self, env, capsys):
         assert cli.app(["watch"]) == 2
         assert "domain" in capsys.readouterr().err
+
+
+class TestMonitor:
+    def test_runs_without_cloudflare(self, no_cf_env, fakes):
+        assert cli.app(["monitor", "example.de"]) == 0
+        settings, registrar = _FakeWatcher.captured[0]
+        assert registrar is None
+        assert _FakeWatcher.captured[1] == ["example.de"]
+
+
+class TestInfo:
+    def test_registry_only_without_cloudflare(self, no_cf_env, fakes, capsys):
+        assert cli.app(["info", "example.de"]) == 0
+        out = capsys.readouterr().out
+        assert "not registered (whois)" in out
+        assert "cloudflare: not configured" in out
