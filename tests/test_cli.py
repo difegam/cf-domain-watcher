@@ -67,7 +67,7 @@ class TestWatch:
         )
         settings, registrar = _FakeWatcher.captured[0]
         assert settings.dry_run is False
-        assert settings.max_price == Decimal("9")
+        assert settings.max_price == Decimal(9)
         assert registrar == "registrar"
         assert _FakeWatcher.captured[1] == ["example.com"]
         assert _FakeWatcher.captured[2] == "idle"
@@ -87,7 +87,7 @@ class TestWatch:
 class TestMonitor:
     def test_runs_without_cloudflare(self, no_cf_env, fakes):
         assert cli.app(["monitor", "example.de"]) == 0
-        settings, registrar = _FakeWatcher.captured[0]
+        _settings, registrar = _FakeWatcher.captured[0]
         assert registrar is None
         assert _FakeWatcher.captured[1] == ["example.de"]
 

@@ -62,7 +62,7 @@ class TestDecide:
         ],
     )
     def test_decision(self, availability, expected):
-        assert decide(availability, max_price=Decimal("10"), currency="USD") is expected
+        assert decide(availability, max_price=Decimal(10), currency="USD") is expected
 
 
 class TestRegistrarCheck:

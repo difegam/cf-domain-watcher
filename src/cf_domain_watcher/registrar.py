@@ -29,27 +29,39 @@ _TIMEOUT_SECONDS: Final = 60.0
 
 
 class _SdkPricing(Protocol):
-    currency: str
-    registration_cost: str
+    @property
+    def currency(self) -> str: ...
+    @property
+    def registration_cost(self) -> str: ...
 
 
 class _SdkDomain(Protocol):
-    name: str
-    registrable: bool
-    tier: str | None
-    reason: str | None
-    pricing: _SdkPricing | None
+    @property
+    def name(self) -> str: ...
+    @property
+    def registrable(self) -> bool: ...
+    @property
+    def tier(self) -> str | None: ...
+    @property
+    def reason(self) -> str | None: ...
+    @property
+    def pricing(self) -> _SdkPricing | None: ...
 
 
 class _SdkError(Protocol):
-    message: str
+    @property
+    def message(self) -> str: ...
 
 
 class _SdkWorkflow(Protocol):
-    state: str
-    completed: bool
-    error: _SdkError | None
-    context: dict[str, object] | None
+    @property
+    def state(self) -> str: ...
+    @property
+    def completed(self) -> bool: ...
+    @property
+    def error(self) -> _SdkError | None: ...
+    @property
+    def context(self) -> dict[str, object] | None: ...
 
 
 class Availability(BaseModel):
@@ -154,13 +166,18 @@ class Registrar:
 
 
 def make_registrar(settings: Settings) -> Registrar:
-    """Build a ``Registrar`` from settings."""
-    client = Cloudflare(
-        api_token=settings.cf_api_token.get_secret_value(), timeout=_TIMEOUT_SECONDS
-    )
+    """Build a ``Registrar`` from settings.
+
+    Raises:
+        ValueError: When the Cloudflare token or account ID is not set.
+    """
+    token, account_id = settings.cf_api_token, settings.cf_account_id
+    if token is None or account_id is None:
+        raise ValueError("CFDW_CF_API_TOKEN and CFDW_CF_ACCOUNT_ID are required")
+    client = Cloudflare(api_token=token.get_secret_value(), timeout=_TIMEOUT_SECONDS)
     return Registrar(
         client,
-        account_id=settings.cf_account_id,
+        account_id=account_id,
         sandbox=settings.cf_sandbox,
         years=settings.years,
         auto_renew=settings.auto_renew,

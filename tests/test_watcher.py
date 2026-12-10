@@ -60,7 +60,7 @@ class FakeRegistrar:
         self.check_calls += 1
         if isinstance(self.availability, Exception):
             raise self.availability
-        return {d: self.availability for d in domains}
+        return dict.fromkeys(domains, self.availability)
 
     def register(self, domain):
         self.register_calls += 1

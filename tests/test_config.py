@@ -16,6 +16,7 @@ class TestSettings:
         assert s.cf_sandbox is False
         assert s.currency == "USD"
         assert (s.slow_interval, s.medium_interval, s.fast_interval) == (43200, 3600, 30)
+        assert s.cf_api_token is not None
         assert s.cf_api_token.get_secret_value() == "tok"
 
 

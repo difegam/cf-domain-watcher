@@ -7,7 +7,6 @@ every transition: pending delete, dropped, re-registered, or any other status ch
 
 import logging
 import time
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
@@ -17,6 +16,9 @@ from cf_domain_watcher.registrar import Decision, decide
 from cf_domain_watcher.registry import RegistryError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from decimal import Decimal
+
     from cf_domain_watcher.config import Settings
     from cf_domain_watcher.notify import Notifier
     from cf_domain_watcher.registrar import Availability, Registrar, RegState
@@ -53,6 +55,8 @@ class Watcher:
         sleep: Callable[[float], None] = time.sleep,
         now: Callable[[], datetime] = _utcnow,
     ) -> None:
+        if registrar is not None and settings.max_price is None:
+            raise ValueError("a registrar needs CFDW_MAX_PRICE")
         self._settings = settings
         self._registry = registry
         self._notifier = notifier
@@ -86,12 +90,13 @@ class Watcher:
     def tick(self, domains: list[str]) -> float:
         """Run one pass over the active domains and return the seconds until the next pass."""
         active = [d for d in dict.fromkeys(domains) if d not in self.done]
-        if self._registrar is not None:
+        registrar, max_price = self._registrar, self._settings.max_price
+        if registrar is not None and max_price is not None:
             for domain in [d for d in active if d in self._submitted]:
-                self._follow(domain)
+                self._follow(registrar, domain)
             candidates = [d for d in active if d not in self._submitted]
             if candidates:
-                self._consider(candidates)
+                self._consider(registrar, max_price, candidates)
 
         for domain in active:
             self._observe_registry(domain)
@@ -169,20 +174,18 @@ class Watcher:
 
     # Cloudflare -----------------------------------------------------------------------------
 
-    def _consider(self, domains: list[str]) -> None:
+    def _consider(self, registrar: Registrar, max_price: Decimal, domains: list[str]) -> None:
         try:
-            availability = self._registrar.check(domains)
+            availability = registrar.check(domains)
         except cloudflare.APIError:
             logger.exception("Cloudflare availability check failed")
             return
         for domain in domains:
             a = availability[domain]
-            decision = decide(
-                a, max_price=self._settings.max_price, currency=self._settings.currency
-            )
+            decision = decide(a, max_price=max_price, currency=self._settings.currency)
             logger.info("%s: %s", domain, decision)
             if decision is Decision.BUY and not self._settings.dry_run:
-                self._buy(domain)
+                self._buy(registrar, domain)
             if self._decision.get(domain) != decision:
                 self._decision[domain] = decision
                 self._notifier.send(f"{domain}: {decision}", self._explain(a, decision))
@@ -197,12 +200,12 @@ class Watcher:
             return f"available for {price}; {action}"
         return f"{price}; tier={a.tier}; reason={a.reason}; not buying"
 
-    def _buy(self, domain: str) -> None:
+    def _buy(self, registrar: Registrar, domain: str) -> None:
         if domain in self._submitted:
             return
         self._submitted.add(domain)
         try:
-            state = self._registrar.register(domain)
+            state = registrar.register(domain)
         except cloudflare.APIError:
             logger.exception("%s: registration request failed", domain)
             self._notifier.send(
@@ -213,9 +216,9 @@ class Watcher:
             return
         self._handle(domain, state)
 
-    def _follow(self, domain: str) -> None:
+    def _follow(self, registrar: Registrar, domain: str) -> None:
         try:
-            state = self._registrar.status(domain)
+            state = registrar.status(domain)
         except cloudflare.APIError:
             logger.exception("%s: registration status check failed", domain)
             return

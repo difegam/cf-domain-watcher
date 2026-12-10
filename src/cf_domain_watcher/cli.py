@@ -6,7 +6,7 @@ Exports ``app`` and ``main``.
 import logging
 import sys
 import time
-from decimal import Decimal
+from decimal import Decimal  # noqa: TC003 (cyclopts reads the annotation at runtime)
 from typing import Final
 
 import cloudflare
@@ -50,19 +50,20 @@ def info(*domains: str) -> int:
     settings = _load_settings()
     if settings is None or not names:
         return _EXIT_CONFIG
-    cloudflare_ready = not settings.missing_for_purchase()
+    max_price = settings.max_price
+    cloudflare_ready = not settings.missing_for_purchase() and max_price is not None
     with _http_client() as http:
         registry = Registry(http)
         availability = make_registrar(settings).check(names) if cloudflare_ready else {}
         for name in names:
             print(name)
             _print_registry(registry, name)
-            if not cloudflare_ready:
+            if max_price is None or not cloudflare_ready:
                 print("  cloudflare: not configured (set CFDW_CF_* and CFDW_MAX_PRICE)")
                 continue
             a = availability[name]
             price = f"{a.price} {a.currency}" if a.price is not None else "-"
-            decision = decide(a, max_price=settings.max_price, currency=settings.currency)
+            decision = decide(a, max_price=max_price, currency=settings.currency)
             print(f"  cloudflare: registrable={a.registrable} tier={a.tier} reason={a.reason}")
             print(f"  price:      {price} (limit {settings.max_price} {settings.currency})")
             print(f"  decision:   {decision}")

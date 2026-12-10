@@ -62,6 +62,8 @@ class Notifier:
 
     def _send_resend(self, subject: str, body: str) -> None:
         s = self._settings
+        if s.resend_api_key is None:
+            return
         try:
             response = self._http.post(
                 _RESEND_URL,
@@ -82,6 +84,8 @@ class Notifier:
 
     def _send_smtp(self, subject: str, body: str) -> None:
         s = self._settings
+        if s.smtp_host is None:
+            return
         recipients = s.email_recipients()
         message = EmailMessage()
         message["Subject"] = subject

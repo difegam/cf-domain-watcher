@@ -97,7 +97,7 @@ class TestRdap:
         assert seen[-1] == "https://rdap.verisign.com/com/v1/domain/example.com"
 
     def test_base_without_trailing_slash(self):
-        http, seen = _http(
+        http, _seen = _http(
             {
                 _BOOT_URL: (200, _BOOTSTRAP),
                 "https://rdap.identitydigital.services/rdap/domain/a.io": (200, _RDAP),
