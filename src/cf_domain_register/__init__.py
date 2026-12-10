@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from cf-domain-register!")
+"""Watch domains and register them through the Cloudflare Registrar API."""
