@@ -19,7 +19,7 @@ def no_cf_env(monkeypatch):
 @pytest.fixture
 def env(no_cf_env, monkeypatch):
     monkeypatch.setenv("CFDW_CF_API_TOKEN", "tok")
-    monkeypatch.setenv("CFDW_CF_ACCOUNT_ID", "acc")
+    monkeypatch.setenv("CFDW_CF_ACCOUNT_ID", "0123456789abcdef0123456789abcdef")
     monkeypatch.setenv("CFDW_MAX_PRICE", "15")
     monkeypatch.setenv("CFDW_DRY_RUN", "true")
 
@@ -79,9 +79,38 @@ class TestWatch:
         assert "CFDW_CF_API_TOKEN" in err
         assert _FakeWatcher.captured == []
 
+    @pytest.mark.parametrize("value", ["-5", "0"], ids=["negative", "zero"])
+    def test_invalid_override_exit_code_2(self, env, fakes, capsys, value):
+        assert cli.app(["watch", "a.com", "--max-price", value]) == 2
+        assert "CFDW_MAX_PRICE" in capsys.readouterr().err
+        assert _FakeWatcher.captured == []
+
+    @pytest.mark.parametrize("name", ["a.com\r\nx", "foo bar.com", "a_b.com"])
+    def test_invalid_domain_exit_code_2(self, env, fakes, capsys, name):
+        assert cli.app(["watch", name]) == 2
+        assert "Invalid domain name" in capsys.readouterr().err
+        assert _FakeWatcher.captured == []
+
     def test_without_domains_exit_code_2(self, env, capsys):
         assert cli.app(["watch"]) == 2
         assert "domain" in capsys.readouterr().err
+
+
+class TestDomainsSetting:
+    def test_monitor_uses_cfdw_domains(self, no_cf_env, fakes, monkeypatch):
+        monkeypatch.setenv("CFDW_DOMAINS", "a.com, b.de")
+        assert cli.app(["monitor"]) == 0
+        assert _FakeWatcher.captured[1] == ["a.com", "b.de"]
+
+    def test_arguments_beat_cfdw_domains(self, no_cf_env, fakes, monkeypatch):
+        monkeypatch.setenv("CFDW_DOMAINS", "a.com")
+        assert cli.app(["monitor", "z.de"]) == 0
+        assert _FakeWatcher.captured[1] == ["z.de"]
+
+    def test_no_domains_anywhere_mentions_the_setting(self, no_cf_env, fakes, monkeypatch, capsys):
+        monkeypatch.delenv("CFDW_DOMAINS", raising=False)
+        assert cli.app(["monitor"]) == 2
+        assert "CFDW_DOMAINS" in capsys.readouterr().err
 
 
 class TestMonitor:

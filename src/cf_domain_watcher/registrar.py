@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Final, Protocol
 from cloudflare import Cloudflare
 from pydantic import BaseModel, ConfigDict, Field
 
+from cf_domain_watcher.fields import CurrencyCode
+
 if TYPE_CHECKING:
     from cf_domain_watcher.config import Settings
 
@@ -73,8 +75,10 @@ class Availability(BaseModel):
     registrable: bool = Field(description="Cloudflare can register it via the API now.")
     tier: str | None = Field(default=None, description="'standard' or 'premium'.")
     reason: str | None = Field(default=None, description="Why it is not registrable.")
-    currency: str | None = Field(default=None, description="Currency of the price.")
-    price: Decimal | None = Field(default=None, description="First-year registration cost.")
+    currency: CurrencyCode | None = Field(default=None, description="Currency of the price.")
+    price: Decimal | None = Field(
+        default=None, allow_inf_nan=False, description="First-year registration cost."
+    )
 
 
 class Decision(StrEnum):
@@ -190,9 +194,10 @@ def _to_availability(item: _SdkDomain) -> Availability:
     price: Decimal | None = None
     if pricing is not None:
         try:
-            price = Decimal(pricing.registration_cost)
+            cost = Decimal(pricing.registration_cost)
         except InvalidOperation:
-            price = None
+            cost = None
+        price = cost if cost is not None and cost.is_finite() else None
     return Availability(
         domain=item.name,
         registrable=item.registrable,

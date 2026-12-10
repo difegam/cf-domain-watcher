@@ -9,7 +9,7 @@ dependencies = [
     "cloudflare>=5.11.0",
     "cyclopts>=5.7.3",
     "httpx>=0.29.0",
-    "pydantic>=2.14.4",
+    "pydantic[email]>=2.14.4",
     "pydantic-settings>=2.16.4",
 ]
 

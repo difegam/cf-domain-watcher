@@ -172,7 +172,7 @@ goes to the log (stderr). Use any combination of channels:
 - **SMTP** (`CFDW_SMTP_*`, `CFDW_EMAIL_FROM`, `CFDW_EMAIL_TO`): any provider that supports STARTTLS
   on port 587.
 
-`CFDW_EMAIL_TO` can list several addresses separated by commas.
+`CFDW_EMAIL_TO` can list several addresses separated by commas; each one is validated at startup.
 
 ## Configuration
 
@@ -181,7 +181,7 @@ Copy `.env.example` to `.env` and fill it in. Every setting can also be an envir
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CFDW_CF_API_TOKEN` | — (`watch` needs it) | Cloudflare API token |
-| `CFDW_CF_ACCOUNT_ID` | — (`watch` needs it) | Cloudflare account ID |
+| `CFDW_CF_ACCOUNT_ID` | — (`watch` needs it) | Cloudflare account ID (32 hex characters) |
 | `CFDW_MAX_PRICE` | — (`watch` needs it) | Highest first-year price to pay |
 | `CFDW_CURRENCY` | `USD` | Currency of the limit; other currencies are never bought |
 | `CFDW_DRY_RUN` | `true` | Report "would buy" instead of buying |
@@ -190,11 +190,13 @@ Copy `.env.example` to `.env` and fill it in. Every setting can also be an envir
 | `CFDW_AUTO_RENEW` | `true` | Auto-renew once bought |
 | `CFDW_SLOW_INTERVAL` / `CFDW_MEDIUM_INTERVAL` / `CFDW_FAST_INTERVAL` | `43200` / `3600` / `30` | Seconds between checks |
 | `CFDW_HEARTBEAT_INTERVAL` | `604800` | Seconds between "still watching" messages; `0` = off |
-| `CFDW_NOTIFY_URL` | — | ntfy, Slack or Discord webhook URL |
+| `CFDW_NOTIFY_URL` | — | ntfy, Slack or Discord webhook URL (`http://` or `https://`) |
 | `CFDW_EMAIL_FROM`, `CFDW_EMAIL_TO` | — | Sender and comma-separated recipients (Resend and SMTP) |
 | `CFDW_RESEND_API_KEY` | — | Resend API key (`re_…`) |
 | `CFDW_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD` | — / `587` | SMTP server (STARTTLS) |
-| `CFDW_DOMAIN`, `CFDW_MODE` | — / `monitor` | Docker Compose only: domain and command |
+| `CFDW_DOMAINS` | — | Comma-separated domains; arguments on the command line win |
+| `CFDW_MODE` | `monitor` | Docker Compose only: the command to run (`monitor` or `watch`) |
+| `CFDW_<NAME>_FILE` | — | Read `CF_API_TOKEN`, `SMTP_PASSWORD`, `RESEND_API_KEY` or `NOTIFY_URL` from a file |
 
 Empty values in `.env` count as unset.
 
@@ -217,20 +219,45 @@ uv run cf-domain-watcher watch some-unused-name-123.com --sandbox --no-dry-run -
 ### Docker
 
 ```bash
-docker compose up -d --build          # runs CFDW_MODE (default monitor) on CFDW_DOMAIN
+cp .env.example .env                  # then set CFDW_DOMAINS and an alert channel
+docker compose up -d --build          # runs CFDW_MODE (default monitor) on CFDW_DOMAINS
 docker compose logs -f
 docker compose run --rm watcher info example.com
+docker compose down                   # stop
 ```
 
-Set `CFDW_DOMAIN` in `.env` to the domain to watch. To watch several, edit `command` in
-`compose.yaml`. The default mode is `monitor`. To buy, set `CFDW_MODE=watch` plus the Cloudflare
+Set `CFDW_DOMAINS` in `.env` to the domains to watch, separated by commas
+(`CFDW_DOMAINS=a.com,b.de`). The default mode is `monitor`. To buy, set `CFDW_MODE=watch` plus the Cloudflare
 settings, check the dry-run alerts, then set `CFDW_DRY_RUN=false` and run `docker compose up -d`
 again.
+
+The container is locked down: a non-root user, a read-only filesystem, all Linux capabilities
+dropped and `no-new-privileges`. Logs rotate (3 files of 10 MB), so a long-running watcher can't
+fill the disk. `.env` is passed at run time and excluded from the image by `.dockerignore`, so
+credentials are never baked in. `.gitignore` keeps `.env` out of git; only `.env.example` is
+tracked.
 
 Restarts are safe. Cloudflare allows only one registration per domain, and a domain you already
 bought checks as unavailable. When every domain is finished (bought, failed or needing your action),
 the watcher stays idle instead of exiting, so `restart: unless-stopped` can't retry a failed
 purchase. Read the alert, then stop the container.
+
+### Secrets
+
+Keep the Cloudflare token out of the environment with a Docker secret:
+
+```bash
+mkdir -p secrets && chmod 700 secrets
+printf '%s' "$TOKEN" > secrets/cf_api_token && chmod 600 secrets/cf_api_token
+docker compose -f compose.yaml -f compose.secrets.yaml up -d
+```
+
+The file is mounted at `/run/secrets/cfdw_cf_api_token` and read automatically. Outside Docker, point
+`CFDW_CF_API_TOKEN_FILE` at any file. The same works for `CFDW_SMTP_PASSWORD_FILE`,
+`CFDW_RESEND_API_KEY_FILE` and `CFDW_NOTIFY_URL_FILE` (a webhook URL contains its token). Trailing
+whitespace is stripped and an empty file is an error. When a setting is given more than once the
+order is: command-line flags, environment, `.env`, `*_FILE`, then `/run/secrets`. `secrets/` is in
+`.gitignore` and `.dockerignore`.
 
 `CFDW_MAX_PRICE` limits the first-year price only. With `CFDW_YEARS` above 1, later years cost the
 renewal price on top.

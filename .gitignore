@@ -1,14 +1,61 @@
-# Python-generated files
+# Python bytecode
 __pycache__/
-*.py[oc]
+*.py[cod]
+*$py.class
+
+# Packaging
 build/
 dist/
 wheels/
-*.egg-info
+*.egg-info/
+*.egg
+.eggs/
+MANIFEST
 
 # Virtual environments
-.venv
+.venv/
+venv/
+env/
+ENV/
 
-# Local
+# Tests, coverage and tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyrefly/
+.tox/
+.nox/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Secrets and local config (keep the template)
 .env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Editors and OS
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.history/
+.DS_Store
+Thumbs.db
+
+# Local agent workspace and settings
 .superpowers/
+docs/superpowers/*
+.agents/*
+.claude/skills/*
+.claude/settings.local.json
+
+# Docker secret files (see compose.secrets.yaml)
+secrets/

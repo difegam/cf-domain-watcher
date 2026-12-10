@@ -76,6 +76,20 @@ class TestRegistrarCheck:
         assert result["a.com"].tier == "standard"
         assert resource.calls == [("acc", ["a.com"])]
 
+    @pytest.mark.parametrize("cost", ["NaN", "Infinity", "n/a"], ids=["nan", "inf", "garbage"])
+    def test_unusable_price_is_over_limit(self, cost):
+        resource = _FakeResource([_sdk_domain(cost=cost)])
+        registrar = Registrar(
+            SimpleNamespace(registrar=resource),
+            account_id="acc",
+            sandbox=False,
+            years=1,
+            auto_renew=True,
+        )
+        availability = registrar.check(["a.com"])["a.com"]
+        assert availability.price is None
+        assert decide(availability, max_price=Decimal(15), currency="USD") is Decision.OVER_LIMIT
+
     def test_missing_domain_is_unavailable(self):
         client = SimpleNamespace(registrar=_FakeResource([]))
         registrar = Registrar(client, account_id="acc", sandbox=False, years=1, auto_renew=True)

@@ -129,6 +129,52 @@ class TestRdap:
             Registry(http, whois_query=_whois({})[0]).lookup("x.com")
 
 
+class TestMalformedRdap:
+    @pytest.mark.parametrize(
+        "payload",
+        [{"events": "oops"}, {"entities": [1]}, {"status": "active"}, []],
+        ids=["events-string", "entity-int", "status-string", "not-an-object"],
+    )
+    def test_bad_domain_payload_raises_registry_error(self, payload):
+        http, _ = _http(
+            {
+                _BOOT_URL: (200, _BOOTSTRAP),
+                "https://rdap.verisign.com/com/v1/domain/x.com": (200, payload),
+            }
+        )
+        with pytest.raises(RegistryError):
+            Registry(http, whois_query=_whois({})[0]).lookup("x.com")
+
+    @pytest.mark.parametrize("payload", [{}, {"services": "no"}, {"services": [["com"]]}])
+    def test_bad_bootstrap_raises_registry_error(self, payload):
+        http, _ = _http({_BOOT_URL: (200, payload)})
+        with pytest.raises(RegistryError):
+            Registry(http, whois_query=_whois({})[0]).lookup("x.com")
+
+    def test_null_status_and_bad_date_are_tolerated(self):
+        payload = {
+            "status": None,
+            "events": [{"eventAction": "expiration", "eventDate": "soon"}],
+        }
+        http, _ = _http(
+            {
+                _BOOT_URL: (200, _BOOTSTRAP),
+                "https://rdap.verisign.com/com/v1/domain/x.com": (200, payload),
+            }
+        )
+        info = Registry(http, whois_query=_whois({})[0]).lookup("x.com")
+        assert info.status == []
+        assert info.expires_at is None
+
+
+class TestAwareDates:
+    def test_naive_whois_date_is_utc(self):
+        answer = "Domain Name: X.DE\nRegistry Expiry Date: 2026-12-14T13:39:26\n"
+        query = _whois({("whois.denic.de", "x.de"): answer})[0]
+        info = Registry(_http({})[0], whois_query=query).whois_lookup("x.de")
+        assert info.expires_at == datetime(2026, 12, 14, 13, 39, 26, tzinfo=UTC)
+
+
 class TestWhoisFallback:
     @pytest.mark.parametrize(
         ("domain", "answer", "registered", "status"),

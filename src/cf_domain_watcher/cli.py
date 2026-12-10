@@ -7,7 +7,7 @@ import logging
 import sys
 import time
 from decimal import Decimal  # noqa: TC003 (cyclopts reads the annotation at runtime)
-from typing import Final
+from typing import Any, Final
 
 import cloudflare
 import httpx
@@ -46,9 +46,11 @@ def info(*domains: str) -> int:
     domains
         Domains to look up, e.g. example.com.
     """
-    names = _domain_names(domains)
     settings = _load_settings()
-    if settings is None or not names:
+    if settings is None:
+        return _EXIT_CONFIG
+    names = _domain_names(domains or tuple(settings.domains))
+    if not names:
         return _EXIT_CONFIG
     max_price = settings.max_price
     cloudflare_ready = not settings.missing_for_purchase() and max_price is not None
@@ -81,9 +83,11 @@ def monitor(*domains: str) -> int:
     domains
         Domains to monitor, e.g. example.com.
     """
-    names = _domain_names(domains)
     settings = _load_settings()
-    if settings is None or not names:
+    if settings is None:
+        return _EXIT_CONFIG
+    names = _domain_names(domains or tuple(settings.domains))
+    if not names:
         return _EXIT_CONFIG
     logger.warning("monitoring %s (alerts only)", ", ".join(names))
     return _run(settings, names, buy=False)
@@ -109,12 +113,13 @@ def watch(
     sandbox
         Override CFDW_CF_SANDBOX (Cloudflare Registrar sandbox).
     """
-    names = _domain_names(domains)
-    settings = _load_settings()
-    if settings is None or not names:
-        return _EXIT_CONFIG
     overrides = {"max_price": max_price, "dry_run": dry_run, "cf_sandbox": sandbox}
-    settings = settings.model_copy(update={k: v for k, v in overrides.items() if v is not None})
+    settings = _load_settings(**{k: v for k, v in overrides.items() if v is not None})
+    if settings is None:
+        return _EXIT_CONFIG
+    names = _domain_names(domains or tuple(settings.domains))
+    if not names:
+        return _EXIT_CONFIG
     missing = settings.missing_for_purchase()
     if missing:
         print(f"watch needs: {', '.join(missing)} (or use 'monitor')", file=sys.stderr)
@@ -175,9 +180,9 @@ def main() -> None:
         sys.exit(1)
 
 
-def _load_settings() -> Settings | None:
+def _load_settings(**overrides: Any) -> Settings | None:
     try:
-        return Settings()
+        return Settings(**overrides)
     except ValidationError as e:
         missing = ", ".join(f"CFDW_{'_'.join(map(str, err['loc'])).upper()}" for err in e.errors())
         print(f"Invalid or missing settings: {missing}", file=sys.stderr)
@@ -187,11 +192,11 @@ def _load_settings() -> Settings | None:
 def _domain_names(domains: tuple[str, ...]) -> list[str]:
     try:
         names = list(dict.fromkeys(normalize_domain(d) for d in domains if d.strip()))
-    except UnicodeError as e:
+    except ValueError as e:
         print(f"Invalid domain name: {e}", file=sys.stderr)
         return []
     if not names:
-        print("Give at least one domain, e.g. example.com", file=sys.stderr)
+        print("Give at least one domain, e.g. example.com, or set CFDW_DOMAINS", file=sys.stderr)
     return names
 
 

@@ -7,11 +7,12 @@ import logging
 import smtplib
 from email.message import EmailMessage
 from typing import TYPE_CHECKING, Final
-from urllib.parse import urlsplit
 
 import httpx
 
 if TYPE_CHECKING:
+    from pydantic import HttpUrl
+
     from cf_domain_watcher.config import Settings
 
 __all__: list[str] = ["Notifier"]
@@ -37,25 +38,25 @@ class Notifier:
         """Log the message and deliver it to every configured channel."""
         logger.warning("%s: %s", subject, body)
         s = self._settings
-        if s.notify_url:
-            self._post_webhook(s.notify_url, subject, body, urgent=urgent)
+        if s.notify_url is not None:
+            self._post_webhook(s.notify_url.get_secret_value(), subject, body, urgent=urgent)
         email_subject = f"{_URGENT_PREFIX}{subject}" if urgent else subject
-        if s.resend_api_key and s.email_from and s.email_recipients():
+        if s.resend_api_key and s.email_from and s.email_to:
             self._send_resend(email_subject, body)
-        if s.smtp_host and s.email_recipients():
+        if s.smtp_host and s.email_to:
             self._send_smtp(email_subject, body)
 
-    def _post_webhook(self, url: str, subject: str, body: str, *, urgent: bool) -> None:
+    def _post_webhook(self, url: HttpUrl, subject: str, body: str, *, urgent: bool) -> None:
         text = f"{subject}\n{body}"
-        host = urlsplit(url).hostname or ""
+        host = url.host or ""
         try:
             if host in _SLACK_HOSTS:
-                response = self._http.post(url, json={"text": text})
+                response = self._http.post(str(url), json={"text": text})
             elif host in _DISCORD_HOSTS:
-                response = self._http.post(url, json={"content": text})
+                response = self._http.post(str(url), json={"content": text})
             else:
                 headers = {"Title": subject, **({"Priority": "urgent"} if urgent else {})}
-                response = self._http.post(url, content=text.encode(), headers=headers)
+                response = self._http.post(str(url), content=text.encode(), headers=headers)
             response.raise_for_status()
         except httpx.HTTPError, UnicodeEncodeError:
             logger.exception("webhook notification failed")
@@ -69,7 +70,7 @@ class Notifier:
                 _RESEND_URL,
                 json={
                     "from": s.email_from,
-                    "to": s.email_recipients(),
+                    "to": s.email_to,
                     "subject": subject,
                     "text": body,
                 },
@@ -86,7 +87,7 @@ class Notifier:
         s = self._settings
         if s.smtp_host is None:
             return
-        recipients = s.email_recipients()
+        recipients = s.email_to
         message = EmailMessage()
         message["Subject"] = subject
         message["From"] = s.email_from or s.smtp_user or recipients[0]

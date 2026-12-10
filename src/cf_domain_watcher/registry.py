@@ -10,10 +10,10 @@ import socket
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
 __all__: list[str] = ["Registry", "RegistryError", "RegistryInfo", "socket_whois"]
 
@@ -62,10 +62,52 @@ class RegistryInfo(BaseModel):
     domain: str = Field(description="The domain looked up.")
     registered: bool = Field(description="False when the registry has no record of it.")
     status: list[str] = Field(default_factory=list, description="Statuses, e.g. 'pending delete'.")
-    expires_at: datetime | None = Field(default=None, description="Registry expiry date.")
-    last_changed: datetime | None = Field(default=None, description="Last registry update.")
+    expires_at: AwareDatetime | None = Field(default=None, description="Registry expiry date.")
+    last_changed: AwareDatetime | None = Field(default=None, description="Last registry update.")
     registrar: str | None = Field(default=None, description="Sponsoring registrar name.")
     source: Literal["rdap", "whois"] = Field(description="Protocol that answered.")
+
+
+def _lenient_date(value: object) -> datetime | None:
+    return _parse_date(value) if isinstance(value, str) else None
+
+
+class _RdapEvent(BaseModel):
+    action: str = Field(alias="eventAction")
+    date: Annotated[datetime | None, BeforeValidator(_lenient_date)] = Field(
+        default=None, alias="eventDate"
+    )
+
+
+class _RdapEntity(BaseModel):
+    roles: list[str] = Field(default_factory=list)
+    vcard_array: list[Any] = Field(default_factory=lambda: [None, []], alias="vcardArray")
+
+    def full_name(self) -> str | None:
+        """Return the vCard ``fn`` value, if there is one."""
+        properties = self.vcard_array[1] if len(self.vcard_array) > 1 else []
+        return next(
+            (p[3] for p in properties if isinstance(p, list) and len(p) > 3 and p[0] == "fn"),
+            None,
+        )
+
+
+class _RdapDomain(BaseModel):
+    status: list[str] | None = None
+    events: list[_RdapEvent] = Field(default_factory=list)
+    entities: list[_RdapEntity] = Field(default_factory=list)
+
+    def event_date(self, action: str) -> datetime | None:
+        """Return the date of the first event named ``action``."""
+        return next((e.date for e in self.events if e.action == action), None)
+
+    def registrar(self) -> str | None:
+        """Return the name of the entity holding the registrar role."""
+        return next((e.full_name() for e in self.entities if "registrar" in e.roles), None)
+
+
+class _RdapBootstrap(BaseModel):
+    services: list[tuple[list[str], list[str]]]
 
 
 def socket_whois(server: str, query: str) -> str:
@@ -132,17 +174,17 @@ class Registry:
             if response.status_code == httpx.codes.NOT_FOUND:
                 return RegistryInfo(domain=domain, registered=False, source="rdap")
             response.raise_for_status()
-            data = response.json()
+            data = _RdapDomain.model_validate_json(response.content)
             return RegistryInfo(
                 domain=domain,
                 registered=True,
-                status=data.get("status") or [],
-                expires_at=_rdap_event(data, "expiration"),
-                last_changed=_rdap_event(data, "last changed"),
-                registrar=_rdap_registrar(data),
+                status=data.status or [],
+                expires_at=data.event_date("expiration"),
+                last_changed=data.event_date("last changed"),
+                registrar=data.registrar(),
                 source="rdap",
             )
-        except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError) as e:
+        except (httpx.HTTPError, ValidationError) as e:
             raise RegistryError(domain, f"RDAP lookup failed: {e}") from e
 
     def _rdap_base(self, domain: str) -> str | None:
@@ -160,13 +202,15 @@ class Registry:
         try:
             response = self._http.get(_BOOTSTRAP_URL, follow_redirects=True)
             response.raise_for_status()
-            services = response.json()["services"]
-        except (httpx.HTTPError, ValueError, KeyError) as e:
+            services = _RdapBootstrap.model_validate_json(response.content).services
+        except (httpx.HTTPError, ValidationError) as e:
             if self._rdap_bases:
                 return
             raise RegistryError(domain, f"IANA RDAP bootstrap unavailable: {e}") from e
         bases: dict[str, str] = {}
         for tlds, urls in services:
+            if not urls:
+                continue
             url = next((u for u in urls if u.startswith("https://")), urls[0])
             for tld in tlds:
                 bases[tld.lower()] = url if url.endswith("/") else f"{url}/"
@@ -189,21 +233,6 @@ class Registry:
 
 def _tld(domain: str) -> str:
     return domain.rsplit(".", 1)[-1].lower()
-
-
-def _rdap_event(data: dict, action: str) -> datetime | None:
-    for event in data.get("events", []):
-        if event.get("eventAction") == action:
-            return _parse_date(event["eventDate"])
-    return None
-
-
-def _rdap_registrar(data: dict) -> str | None:
-    for entity in data.get("entities", []):
-        if "registrar" in entity.get("roles", []):
-            vcard = entity.get("vcardArray", [None, []])[1]
-            return next((item[3] for item in vcard if item[0] == "fn"), None)
-    return None
 
 
 def _parse_whois(domain: str, text: str) -> RegistryInfo:
