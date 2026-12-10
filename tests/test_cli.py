@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from cf_domain_watcher import cli
-from cf_domain_watcher.registry import RegistryInfo
+from cf_domain_watcher.registry import RegistrantContact, RegistryError, RegistryInfo
 
 _CF_VARS = ("CFDW_CF_API_TOKEN", "CFDW_CF_ACCOUNT_ID", "CFDW_MAX_PRICE")
 
@@ -55,7 +55,7 @@ class _FakeRegistry:
     def __init__(self, http):
         pass
 
-    def lookup(self, domain):
+    def lookup(self, domain, *, include_details=False):
         return RegistryInfo(domain=domain, registered=False, source="whois")
 
 
@@ -217,3 +217,101 @@ class TestInfo:
         out = capsys.readouterr().out
         assert "not registered (whois)" in out
         assert "cloudflare: not configured" in out
+
+    def test_rdap_details_flow_to_info(self, no_cf_env, monkeypatch, capsys):
+        requests = []
+
+        def handler(request):
+            requests.append(str(request.url))
+            if request.url.host == "data.iana.org":
+                return httpx.Response(
+                    200, json={"services": [[["com"], ["https://rdap.example/"]]]}
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "events": [
+                        {"eventAction": "registration", "eventDate": "2020-01-02T00:00:00Z"}
+                    ],
+                    "nameservers": [{"ldhName": "ns.example.com"}],
+                    "entities": [
+                        {
+                            "roles": ["registrant"],
+                            "vcardArray": ["vcard", [["fn", {}, "text", "Example Person"]]],
+                        }
+                    ],
+                },
+            )
+
+        monkeypatch.setattr(
+            cli, "_http_client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        assert cli.app(["info", "example.com"]) == 0
+        out = capsys.readouterr().out
+        assert "registered: 2020-01-02 00:00:00+00:00" in out
+        assert "nameservers: ns.example.com" in out
+        assert "registrant name: Example Person" in out
+        assert requests == [
+            "https://data.iana.org/rdap/dns.json",
+            "https://rdap.example/domain/example.com",
+        ]
+
+    def test_registered_output_includes_details_safely(self, no_cf_env, monkeypatch, capsys):
+        class _Registry:
+            def __init__(self, _http):
+                pass
+
+            def lookup(self, domain, *, include_details=False):
+                assert include_details is True
+                return RegistryInfo(
+                    domain=domain,
+                    registered=True,
+                    status=["active"],
+                    registrar="Example Registrar",
+                    registered_at="2020-01-02T00:00:00Z",
+                    nameservers=["ns1.example.com", "ns2.example.com"],
+                    registrant=RegistrantContact(
+                        name="Example\nPerson", email="person@example.com", country="NL"
+                    ),
+                    source="rdap",
+                )
+
+        monkeypatch.setattr(cli, "Registry", _Registry)
+        assert cli.app(["info", "example.com"]) == 0
+        out = capsys.readouterr().out
+        assert "registered: 2020-01-02 00:00:00+00:00" in out
+        assert "nameservers: ns1.example.com, ns2.example.com" in out
+        assert r"registrant name: Example\nPerson" in out
+        assert "registrant email: person@example.com" in out
+        assert "registrant country: NL" in out
+        assert "registrant phone: unavailable" in out
+        assert "cloudflare: not configured" in out
+
+    def test_whois_details_are_unavailable(self, no_cf_env, monkeypatch, capsys):
+        class _Registry:
+            def __init__(self, _http):
+                pass
+
+            def lookup(self, domain, *, include_details=False):
+                return RegistryInfo(domain=domain, registered=True, source="whois")
+
+        monkeypatch.setattr(cli, "Registry", _Registry)
+        assert cli.app(["info", "example.de"]) == 0
+        out = capsys.readouterr().out
+        assert "registered: unavailable" in out
+        assert "nameservers: unavailable" in out
+        assert "registrant name: unavailable" in out
+
+    def test_registry_failure_does_not_claim_available(self, no_cf_env, monkeypatch, capsys):
+        class _Registry:
+            def __init__(self, _http):
+                pass
+
+            def lookup(self, domain, *, include_details=False):
+                raise RegistryError(domain, "rate limited")
+
+        monkeypatch.setattr(cli, "Registry", _Registry)
+        assert cli.app(["info", "example.com"]) == 0
+        out = capsys.readouterr().out
+        assert "lookup failed (rate limited)" in out
+        assert "not registered" not in out

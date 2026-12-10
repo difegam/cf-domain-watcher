@@ -107,9 +107,10 @@ class TestRdap:
 
     def test_404_means_not_registered(self):
         http, _ = _http({_BOOT_URL: (200, _BOOTSTRAP)})
-        info = Registry(http, whois_query=_whois({})[0]).lookup("free.com")
+        info = Registry(http, whois_query=_whois({})[0]).lookup("free.com", include_details=True)
         assert info.registered is False
         assert info.source == "rdap"
+        assert info.registrant is None
 
     def test_bootstrap_fetched_once(self):
         http, seen = _http({_BOOT_URL: (200, _BOOTSTRAP)})
@@ -127,6 +128,121 @@ class TestRdap:
         )
         with pytest.raises(RegistryError):
             Registry(http, whois_query=_whois({})[0]).lookup("x.com")
+
+    def test_details_are_extracted_only_when_requested(self):
+        payload = {
+            **_RDAP,
+            "events": [
+                *_RDAP["events"],
+                {"eventAction": "registration", "eventDate": "2020-01-02T00:00:00Z"},
+            ],
+            "nameservers": [{"ldhName": "NS1.EXAMPLE.COM"}, {"ldhName": "ns2.example.com"}],
+            "entities": [
+                *_RDAP["entities"],
+                {
+                    "roles": ["registrant"],
+                    "vcardArray": [
+                        "vcard",
+                        [
+                            ["fn", {}, "text", "Example Person"],
+                            ["org", {}, "text", ["Example", "Department"]],
+                            ["email", {}, "text", "person@example.com"],
+                            ["email", {}, "text", "other@example.com"],
+                            ["tel", {}, "uri", "tel:+1-555-0100"],
+                            ["adr", {}, "text", ["", "", "", "City", "Region", "123", "Country"]],
+                        ],
+                    ],
+                },
+                {"roles": ["registrant"], "vcardArray": ["vcard", [["fn", {}, "text", "Other"]]]},
+            ],
+        }
+        http, seen = _http(
+            {
+                _BOOT_URL: (200, _BOOTSTRAP),
+                "https://rdap.verisign.com/com/v1/domain/x.com": (200, payload),
+            }
+        )
+        registry = Registry(http)
+        info = registry.lookup("x.com", include_details=True)
+        assert info.registered_at == datetime(2020, 1, 2, tzinfo=UTC)
+        assert info.nameservers == ["NS1.EXAMPLE.COM", "ns2.example.com"]
+        assert info.registrant is not None
+        assert info.registrant.model_dump() == {
+            "name": "Example Person",
+            "organization": "Example, Department",
+            "email": "person@example.com",
+            "phone": "tel:+1-555-0100",
+            "city": "City",
+            "region": "Region",
+            "postal_code": "123",
+            "country": "Country",
+        }
+        assert len(seen) == 2
+        ordinary = registry.lookup("x.com")
+        assert ordinary.registrant is None
+        assert ordinary.nameservers == []
+        assert ordinary.registered_at is None
+
+    def test_missing_and_redacted_details(self):
+        payload = {
+            "entities": [
+                {
+                    "roles": ["registrant"],
+                    "vcardArray": ["vcard", [["fn", {}, "text", "REDACTED"]]],
+                },
+                {
+                    "roles": ["registrant"],
+                    "vcardArray": ["vcard", [["email", {}, "text", "other@example.com"]]],
+                },
+            ]
+        }
+        http, _ = _http(
+            {
+                _BOOT_URL: (200, _BOOTSTRAP),
+                "https://rdap.verisign.com/com/v1/domain/x.com": (200, payload),
+            }
+        )
+        info = Registry(http).lookup("x.com", include_details=True)
+        assert info.registrant is not None
+        assert info.registrant.name == "REDACTED"
+        assert info.registrant.email is None
+        assert info.registered_at is None
+        assert info.nameservers == []
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"entities": [{"roles": ["registrant"], "vcardArray": ["vcard", None]}]},
+            {"entities": [{"roles": ["registrant"], "vcardArray": ["vcard", [["fn"]]]}]},
+            {
+                "entities": [
+                    {"roles": ["registrant"], "vcardArray": ["vcard", [["adr", {}, "text", "bad"]]]}
+                ]
+            },
+            {"nameservers": "bad"},
+            {"nameservers": [{"ldhName": 123}]},
+        ],
+        ids=["card-properties", "short-property", "bad-address", "nameservers", "nameserver-name"],
+    )
+    def test_malformed_details_raise_registry_error(self, payload):
+        http, _ = _http(
+            {
+                _BOOT_URL: (200, _BOOTSTRAP),
+                "https://rdap.verisign.com/com/v1/domain/x.com": (200, payload),
+            }
+        )
+        with pytest.raises(RegistryError, match="RDAP lookup failed"):
+            Registry(http).lookup("x.com", include_details=True)
+
+    def test_rate_limit_is_not_available(self):
+        http, _ = _http(
+            {
+                _BOOT_URL: (200, _BOOTSTRAP),
+                "https://rdap.verisign.com/com/v1/domain/x.com": (429, {}),
+            }
+        )
+        with pytest.raises(RegistryError):
+            Registry(http).lookup("x.com", include_details=True)
 
 
 class TestMalformedRdap:
@@ -187,10 +303,13 @@ class TestWhoisFallback:
     def test_tld_without_rdap_uses_whois(self, domain, answer, registered, status):
         http, _ = _http({_BOOT_URL: (200, _BOOTSTRAP)})
         query, calls = _whois({("whois.denic.de", domain): answer})
-        info = Registry(http, whois_query=query).lookup(domain)
+        info = Registry(http, whois_query=query).lookup(domain, include_details=True)
         assert info.source == "whois"
         assert info.registered is registered
         assert info.status == status
+        assert info.registrant is None
+        assert info.nameservers == []
+        assert info.registered_at is None
         assert ("whois.iana.org", "de") in calls
 
     def test_rate_limit_text_is_an_error_not_free(self):

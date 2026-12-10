@@ -58,6 +58,8 @@ _JSON = st.recursive(
                     "eventAction",
                     "eventDate",
                     "services",
+                    "nameservers",
+                    "ldhName",
                 ]
             ),
             children,
@@ -77,8 +79,9 @@ def test_rdap_response_gives_info_or_registry_error(payload):
         return httpx.Response(200, content=json.dumps(payload).encode())
 
     registry = Registry(httpx.Client(transport=httpx.MockTransport(handler)))
-    try:
-        info = registry.lookup("example.com")
-    except RegistryError:
-        return
-    assert info.registered is True
+    for include_details in (False, True):
+        try:
+            info = registry.lookup("example.com", include_details=include_details)
+        except RegistryError:
+            continue
+        assert info.registered is True

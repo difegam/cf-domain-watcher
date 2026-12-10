@@ -200,17 +200,40 @@ def _preflight(registrar: Registrar, names: list[str]) -> bool:
 
 def _print_registry(registry: Registry, name: str) -> None:
     try:
-        record = registry.lookup(name)
+        record = registry.lookup(name, include_details=True)
     except RegistryError as e:
-        print(f"  registry:   lookup failed ({e.reason})")
+        print(f"  registry:   lookup failed ({_terminal_text(e.reason)})")
         return
     if not record.registered:
         print(f"  registry:   not registered ({record.source})")
         return
-    print(f"  registry:   {', '.join(record.status) or 'no status'} ({record.source})")
+    print(
+        f"  registry:   {_terminal_text(', '.join(record.status) or 'no status')} ({record.source})"
+    )
     print(f"  expires:    {record.expires_at}")
     print(f"  changed:    {record.last_changed}")
-    print(f"  registrar:  {record.registrar}")
+    print(f"  registrar:  {_terminal_text(record.registrar or 'unavailable')}")
+    print(f"  registered: {record.registered_at or 'unavailable'}")
+    print(f"  nameservers: {_terminal_text(', '.join(record.nameservers) or 'unavailable')}")
+    contact = record.registrant
+    for label, value in (
+        ("name", contact.name if contact else None),
+        ("organization", contact.organization if contact else None),
+        ("email", contact.email if contact else None),
+        ("phone", contact.phone if contact else None),
+        ("city", contact.city if contact else None),
+        ("region", contact.region if contact else None),
+        ("postal code", contact.postal_code if contact else None),
+        ("country", contact.country if contact else None),
+    ):
+        print(f"  registrant {label}: {_terminal_text(value or 'unavailable')}")
+
+
+def _terminal_text(value: str) -> str:
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in value
+    )
 
 
 def main() -> None:

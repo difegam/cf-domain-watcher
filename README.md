@@ -52,6 +52,12 @@ CFDW_EMAIL_TO=you@example.org \
 Use `info` to inspect RDAP/WHOIS status and any Cloudflare availability data. Use `monitor` to
 send alerts without buying anything.
 
+For registered domains, `info` also shows the registration date, nameservers and registrant
+contact details returned by the authoritative RDAP registry. These may contain personal data and
+are printed to the terminal. Fields not provided by the registry (including redacted or
+registrar-only details) are shown as unavailable; registrar referrals are not followed. WHOIS
+fallback does not provide these additional details.
+
 The first heartbeat is `watcher started`. Later alerts are sent only for changes, plus a weekly
 `still watching` message by default.
 

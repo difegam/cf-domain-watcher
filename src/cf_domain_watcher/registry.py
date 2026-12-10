@@ -15,7 +15,13 @@ from typing import Annotated, Any, Final, Literal
 import httpx
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
-__all__: list[str] = ["Registry", "RegistryError", "RegistryInfo", "socket_whois"]
+__all__: list[str] = [
+    "RegistrantContact",
+    "Registry",
+    "RegistryError",
+    "RegistryInfo",
+    "socket_whois",
+]
 
 _BOOTSTRAP_URL: Final = "https://data.iana.org/rdap/dns.json"
 _BOOTSTRAP_TTL_SECONDS: Final = 86400.0
@@ -54,6 +60,21 @@ class RegistryError(Exception):
         super().__init__(f"{domain}: {reason}")
 
 
+class RegistrantContact(BaseModel):
+    """Publicly available registrant contact details."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str | None = Field(default=None, description="Registrant name.")
+    organization: str | None = Field(default=None, description="Registrant organisation.")
+    email: str | None = Field(default=None, description="Registrant email.")
+    phone: str | None = Field(default=None, description="Registrant telephone.")
+    city: str | None = Field(default=None, description="Registrant city.")
+    region: str | None = Field(default=None, description="Registrant region.")
+    postal_code: str | None = Field(default=None, description="Registrant postal code.")
+    country: str | None = Field(default=None, description="Registrant country.")
+
+
 class RegistryInfo(BaseModel):
     """What the registry says about a domain right now."""
 
@@ -65,6 +86,9 @@ class RegistryInfo(BaseModel):
     expires_at: AwareDatetime | None = Field(default=None, description="Registry expiry date.")
     last_changed: AwareDatetime | None = Field(default=None, description="Last registry update.")
     registrar: str | None = Field(default=None, description="Sponsoring registrar name.")
+    registered_at: AwareDatetime | None = Field(default=None, description="Registration date.")
+    nameservers: list[str] = Field(default_factory=list, description="Registry nameserver names.")
+    registrant: RegistrantContact | None = Field(default=None, description="Registrant contact.")
     source: Literal["rdap", "whois"] = Field(description="Protocol that answered.")
 
 
@@ -86,6 +110,8 @@ class _RdapEntity(BaseModel):
     def full_name(self) -> str | None:
         """Return the vCard ``fn`` value, if there is one."""
         properties = self.vcard_array[1] if len(self.vcard_array) > 1 else []
+        if not isinstance(properties, list):
+            return None
         return next(
             (p[3] for p in properties if isinstance(p, list) and len(p) > 3 and p[0] == "fn"),
             None,
@@ -96,6 +122,7 @@ class _RdapDomain(BaseModel):
     status: list[str] | None = None
     events: list[_RdapEvent] = Field(default_factory=list)
     entities: list[_RdapEntity] = Field(default_factory=list)
+    nameservers: object = None
 
     def event_date(self, action: str) -> datetime | None:
         """Return the date of the first event named ``action``."""
@@ -104,6 +131,76 @@ class _RdapDomain(BaseModel):
     def registrar(self) -> str | None:
         """Return the name of the entity holding the registrar role."""
         return next((e.full_name() for e in self.entities if "registrar" in e.roles), None)
+
+    def registrant(self) -> RegistrantContact | None:
+        """Return the first registrant entity with contact details."""
+        values: dict[str, str] = {}
+        names = {"fn": "name", "org": "organization", "email": "email", "tel": "phone"}
+        for entity in self.entities:
+            if "registrant" not in entity.roles:
+                continue
+            for prop in _vcard_properties(entity.vcard_array):
+                if prop[0] in names:
+                    value = _contact_text(prop[3])
+                    if value:
+                        values.setdefault(names[prop[0]], value)
+                elif prop[0] == "adr":
+                    _add_address(values, prop[3])
+            if values:
+                return RegistrantContact(**values)
+        return None
+
+    def nameserver_names(self) -> list[str]:
+        """Return the supplied LDH names for the domain's nameservers."""
+        if self.nameservers is None:
+            return []
+        if not isinstance(self.nameservers, list):
+            raise ValueError("invalid RDAP nameservers")
+        names: list[str] = []
+        for server in self.nameservers:
+            if not isinstance(server, dict):
+                raise ValueError("invalid RDAP nameserver")
+            name = server.get("ldhName")
+            if name is not None:
+                if not isinstance(name, str):
+                    raise ValueError("invalid RDAP nameserver name")
+                if name:
+                    names.append(name)
+        return names
+
+
+def _vcard_properties(vcard: list[Any]) -> list[list[Any]]:
+    if not vcard:
+        return []
+    if len(vcard) < 2 or not isinstance(vcard[1], list):
+        raise ValueError("invalid RDAP vCard")
+    properties = vcard[1]
+    if any(
+        not isinstance(prop, list) or len(prop) < 4 or not isinstance(prop[0], str)
+        for prop in properties
+    ):
+        raise ValueError("invalid RDAP vCard property")
+    return properties
+
+
+def _contact_text(value: object) -> str | None:
+    if isinstance(value, str):
+        return value or None
+    if isinstance(value, list) and all(isinstance(part, str) for part in value):
+        return ", ".join(part for part in value if part) or None
+    if value is None:
+        return None
+    raise ValueError("invalid RDAP vCard value")
+
+
+def _add_address(values: dict[str, str], address: object) -> None:
+    if not isinstance(address, list):
+        raise ValueError("invalid RDAP vCard address")
+    for index, field in enumerate(("city", "region", "postal_code", "country"), start=3):
+        if index < len(address):
+            value = _contact_text(address[index])
+            if value:
+                values.setdefault(field, value)
 
 
 class _RdapBootstrap(BaseModel):
@@ -137,8 +234,10 @@ class Registry:
         self._bootstrap_loaded_at: float | None = None
         self._whois_servers: dict[str, str | None] = {}
 
-    def lookup(self, domain: str) -> RegistryInfo:
+    def lookup(self, domain: str, *, include_details: bool = False) -> RegistryInfo:
         """Look the domain up over RDAP when its TLD has a server, otherwise over WHOIS.
+
+        Set ``include_details`` to extract additional RDAP information for display.
 
         Raises:
             RegistryError: When no protocol gives a usable answer.
@@ -146,7 +245,7 @@ class Registry:
         base = self._rdap_base(domain)
         if base is None:
             return self.whois_lookup(domain)
-        return self._rdap_lookup(domain, base)
+        return self._rdap_lookup(domain, base, include_details=include_details)
 
     def whois_lookup(self, domain: str) -> RegistryInfo:
         """Look the domain up over WHOIS.
@@ -168,7 +267,7 @@ class Registry:
         except RegistryError:
             return None
 
-    def _rdap_lookup(self, domain: str, base: str) -> RegistryInfo:
+    def _rdap_lookup(self, domain: str, base: str, *, include_details: bool) -> RegistryInfo:
         try:
             response = self._http.get(f"{base}domain/{domain}", follow_redirects=True)
             if response.status_code == httpx.codes.NOT_FOUND:
@@ -182,9 +281,12 @@ class Registry:
                 expires_at=data.event_date("expiration"),
                 last_changed=data.event_date("last changed"),
                 registrar=data.registrar(),
+                registered_at=data.event_date("registration") if include_details else None,
+                nameservers=data.nameserver_names() if include_details else [],
+                registrant=data.registrant() if include_details else None,
                 source="rdap",
             )
-        except (httpx.HTTPError, ValidationError) as e:
+        except (httpx.HTTPError, ValidationError, ValueError) as e:
             raise RegistryError(domain, f"RDAP lookup failed: {e}") from e
 
     def _rdap_base(self, domain: str) -> str | None:
