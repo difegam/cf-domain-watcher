@@ -69,17 +69,16 @@ class Watcher:
 
     def tick(self, domains: list[str]) -> float:
         """Run one pass over the active domains and return the seconds until the next pass."""
-        active = [d for d in domains if d not in self.done]
-        for domain in active:
-            self._observe_registry(domain)
-
-        following = [d for d in active if d in self._submitted]
-        for domain in following:
+        active = [d for d in dict.fromkeys(domains) if d not in self.done]
+        for domain in [d for d in active if d in self._submitted]:
             self._follow(domain)
 
         candidates = [d for d in active if d not in self._submitted]
         if candidates:
             self._consider(candidates)
+
+        for domain in active:
+            self._observe_registry(domain)
 
         remaining = [d for d in active if d not in self.done]
         return min((self._next_interval(d) for d in remaining), default=0.0)
@@ -87,11 +86,13 @@ class Watcher:
     def _observe_registry(self, domain: str) -> None:
         try:
             info = self._rdap(domain)
-        except httpx.HTTPError:
+            interval = self._interval_for(info)
+        except httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError:
             logger.exception("%s: RDAP lookup failed", domain)
+            self._interval.setdefault(domain, self._settings.medium_interval)
             return
         key = _DELETED if info is None else ",".join(sorted(info.status))
-        self._interval[domain] = self._interval_for(info)
+        self._interval[domain] = interval
         if self._status.get(domain) != key:
             self._status[domain] = key
             self._notifier.send(f"{domain}: registry status", _describe(info))
@@ -122,11 +123,11 @@ class Watcher:
                 a, max_price=self._settings.max_price, currency=self._settings.currency
             )
             logger.info("%s: %s", domain, decision)
+            if decision is Decision.BUY and not self._settings.dry_run:
+                self._buy(domain)
             if self._decision.get(domain) != decision:
                 self._decision[domain] = decision
                 self._notifier.send(f"{domain}: {decision}", self._explain(a, decision))
-            if decision is Decision.BUY and not self._settings.dry_run:
-                self._buy(domain)
 
     def _explain(self, a: Availability, decision: Decision) -> str:
         s = self._settings
@@ -139,6 +140,8 @@ class Watcher:
         return f"{price}; tier={a.tier}; reason={a.reason}; not buying"
 
     def _buy(self, domain: str) -> None:
+        if domain in self._submitted:
+            return
         self._submitted.add(domain)
         try:
             state = self._registrar.register(domain)

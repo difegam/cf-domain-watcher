@@ -4,7 +4,7 @@ Exports ``RdapInfo`` and ``fetch_rdap``. ``rdap.org`` redirects to the authorita
 for any TLD, so the lookup works for every domain.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Final
 
 import httpx
@@ -42,7 +42,7 @@ def fetch_rdap(domain: str, http: httpx.Client) -> RdapInfo | None:
     data = response.json()
     return RdapInfo(
         domain=domain,
-        status=data.get("status", []),
+        status=data.get("status") or [],
         expires_at=_expiry(data),
         registrar=_registrar(data),
     )
@@ -51,7 +51,8 @@ def fetch_rdap(domain: str, http: httpx.Client) -> RdapInfo | None:
 def _expiry(data: dict) -> datetime | None:
     for event in data.get("events", []):
         if event.get("eventAction") == "expiration":
-            return datetime.fromisoformat(event["eventDate"])
+            expires = datetime.fromisoformat(event["eventDate"])
+            return expires if expires.tzinfo else expires.replace(tzinfo=UTC)
     return None
 
 

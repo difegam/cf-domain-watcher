@@ -52,7 +52,7 @@ Copy `.env.example` to `.env` and fill it in. Every setting can also be an envir
 | `CFDR_YEARS` | `1` | Registration term |
 | `CFDR_AUTO_RENEW` | `true` | Auto-renew once bought |
 | `CFDR_SLOW_INTERVAL` / `CFDR_MEDIUM_INTERVAL` / `CFDR_FAST_INTERVAL` | `43200` / `3600` / `30` | Seconds between checks |
-| `CFDR_NOTIFY_URL` | — | Webhook that gets a text POST (e.g. `https://ntfy.sh/<secret-topic>`, Slack, Discord) |
+| `CFDR_NOTIFY_URL` | — | URL that gets a plain-text POST, e.g. `https://ntfy.sh/<secret-topic>` (Slack/Discord webhooks need JSON and won't work) |
 | `CFDR_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM`, `_TO` | — | Email alerts over STARTTLS |
 
 You get an alert when the registry status changes, when the buy decision changes (for example
@@ -84,7 +84,12 @@ docker compose run --rm watcher info bikefitting.com
 To arm it, set `CFDR_DRY_RUN=false` in `.env` and run `docker compose up -d` again.
 
 Restarts are safe. Cloudflare allows only one registration per domain, and a domain you already
-bought checks as unavailable.
+bought checks as unavailable. When every domain is finished (bought, failed or needing your action),
+the watcher stays idle instead of exiting, so `restart: unless-stopped` can't retry a failed
+purchase. Read the alert, then stop the container.
+
+`CFDR_MAX_PRICE` limits the first-year price only. With `CFDR_YEARS` above 1, later years cost the
+renewal price on top.
 
 ## Development
 

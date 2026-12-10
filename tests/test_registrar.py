@@ -43,6 +43,7 @@ class TestDecide:
             (_avail(price="10.01"), Decision.OVER_LIMIT),
             (_avail(currency="EUR"), Decision.CURRENCY_MISMATCH),
             (_avail(tier="premium"), Decision.PREMIUM),
+            (_avail(tier=None), Decision.UNKNOWN_TIER),
             (_avail(registrable=False, tier=None, reason="domain_premium"), Decision.PREMIUM),
             (
                 _avail(registrable=False, tier=None, reason="domain_unavailable"),
@@ -55,6 +56,7 @@ class TestDecide:
             "over-limit",
             "currency",
             "premium-tier",
+            "no-tier",
             "premium-reason",
             "taken",
         ],
@@ -95,28 +97,37 @@ class TestRegistrarCheck:
 
 
 class TestRegistrarRegister:
-    def test_register_sends_terms_and_maps_state(self):
+    def test_register_uses_buy_client_async_and_maps_state(self):
         calls = []
 
         def create(**kwargs):
             calls.append(kwargs)
             return SimpleNamespace(
-                state="in_progress", completed=False, error=None, context={"domain_name": "a.com"}
+                state="pending", completed=False, error=None, context={"domain_name": "a.com"}
             )
 
-        api = SimpleNamespace(registrations=SimpleNamespace(create=create))
+        buyer = SimpleNamespace(
+            registrar=SimpleNamespace(registrations=SimpleNamespace(create=create))
+        )
         registrar = Registrar(
-            SimpleNamespace(registrar=api),
+            SimpleNamespace(registrar=SimpleNamespace()),
             account_id="acc",
             sandbox=False,
             years=2,
             auto_renew=True,
+            buy_client=buyer,
         )
         state = registrar.register("a.com")
         assert calls == [
-            {"account_id": "acc", "domain_name": "a.com", "years": 2, "auto_renew": True}
+            {
+                "account_id": "acc",
+                "domain_name": "a.com",
+                "years": 2,
+                "auto_renew": True,
+                "prefer": "respond-async",
+            }
         ]
-        assert state.state == "in_progress"
+        assert state.state == "pending"
         assert state.completed is False
 
     def test_status_maps_error_message(self):

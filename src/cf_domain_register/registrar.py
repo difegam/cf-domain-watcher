@@ -73,6 +73,7 @@ class Decision(StrEnum):
     PREMIUM = "PREMIUM"
     CURRENCY_MISMATCH = "CURRENCY_MISMATCH"
     OVER_LIMIT = "OVER_LIMIT"
+    UNKNOWN_TIER = "UNKNOWN_TIER"
 
 
 class RegState(BaseModel):
@@ -93,6 +94,8 @@ def decide(availability: Availability, *, max_price: Decimal, currency: str) -> 
         return Decision.PREMIUM
     if not a.registrable:
         return Decision.UNAVAILABLE
+    if a.tier != "standard":
+        return Decision.UNKNOWN_TIER
     if a.currency != currency:
         return Decision.CURRENCY_MISMATCH
     if a.price is None or a.price > max_price:
@@ -104,9 +107,18 @@ class Registrar:
     """Thin wrapper over the SDK's live or sandbox registrar resource."""
 
     def __init__(
-        self, client: Cloudflare, *, account_id: str, sandbox: bool, years: int, auto_renew: bool
+        self,
+        client: Cloudflare,
+        *,
+        account_id: str,
+        sandbox: bool,
+        years: int,
+        auto_renew: bool,
+        buy_client: Cloudflare | None = None,
     ) -> None:
+        buyer = buy_client or client
         self._api = client.registrar_sandbox if sandbox else client.registrar
+        self._buy_api = buyer.registrar_sandbox if sandbox else buyer.registrar
         self._account_id = account_id
         self._years = years
         self._auto_renew = auto_renew
@@ -126,12 +138,13 @@ class Registrar:
         }
 
     def register(self, domain: str) -> RegState:
-        """Start a billable registration for ``domain``."""
-        workflow = self._api.registrations.create(
+        """Start a billable registration for ``domain``; the server answers before it finishes."""
+        workflow = self._buy_api.registrations.create(
             account_id=self._account_id,
             domain_name=domain,
             years=self._years,
             auto_renew=self._auto_renew,
+            prefer="respond-async",
         )
         return _to_state(workflow)
 
@@ -151,6 +164,7 @@ def make_registrar(settings: Settings) -> Registrar:
         sandbox=settings.cf_sandbox,
         years=settings.years,
         auto_renew=settings.auto_renew,
+        buy_client=client.with_options(max_retries=0),
     )
 
 

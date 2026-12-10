@@ -60,11 +60,14 @@ class FakeRegistrar:
 
 
 class FakeNotifier:
-    def __init__(self):
+    def __init__(self, log=None):
         self.messages = []
+        self._log = log
 
     def send(self, subject, body):
         self.messages.append(f"{subject} | {body}")
+        if self._log is not None:
+            self._log.append("notify")
 
     def count(self, text):
         return sum(text in m for m in self.messages)
@@ -166,10 +169,45 @@ class TestResilience:
         registrar = FakeRegistrar(availability=_api_error())
         rdap = _rdap(httpx.ConnectError("down"))
         watcher, _ = _watcher(settings_factory, registrar, rdap)
-        assert watcher.tick([D]) == 43200
+        assert watcher.tick([D]) == 3600
 
     def test_run_exits_when_all_done(self, settings_factory):
         registrar = FakeRegistrar(availability=_available(), register=_state("succeeded"))
         watcher, _ = _watcher(settings_factory, registrar, _rdap(None), dry_run=False)
         watcher.run([D])
         assert watcher.done == {D}
+
+
+class TestReviewFixes:
+    def test_duplicate_domains_register_once(self, settings_factory):
+        registrar = FakeRegistrar(availability=_available(), register=_state("in_progress"))
+        watcher, _ = _watcher(settings_factory, registrar, _rdap(None), dry_run=False)
+        watcher.tick([D, D])
+        assert registrar.register_calls == 1
+
+    @pytest.mark.parametrize(
+        "error",
+        [ValueError("not json"), TypeError("naive datetime"), KeyError("eventDate")],
+        ids=["json", "type", "key"],
+    )
+    def test_bad_rdap_data_does_not_block_buying(self, settings_factory, error):
+        registrar = FakeRegistrar(availability=_available(), register=_state("in_progress"))
+        watcher, _ = _watcher(settings_factory, registrar, _rdap(error), dry_run=False)
+        assert watcher.tick([D]) == 30
+        assert registrar.register_calls == 1
+
+    def test_buys_before_notifying(self, settings_factory):
+        log = []
+        registrar = FakeRegistrar(availability=_available(), register=_state("in_progress"))
+        original = registrar.register
+
+        def register(domain):
+            log.append("register")
+            return original(domain)
+
+        registrar.register = register
+        notifier = FakeNotifier(log)
+        settings = settings_factory(dry_run=False)
+        watcher = Watcher(settings, registrar, notifier, _rdap(None), sleep=lambda _s: None)
+        watcher.tick([D])
+        assert log[0] == "register"

@@ -46,5 +46,9 @@ class Settings(BaseSettings):
 
 
 def normalize_domain(domain: str) -> str:
-    """Lower-case a domain and strip surrounding whitespace and any trailing dot."""
-    return domain.strip().lower().rstrip(".")
+    """Lower-case a domain, strip whitespace and any trailing dot, and punycode it.
+
+    Raises:
+        UnicodeError: If the name is not a valid IDNA domain name.
+    """
+    return domain.strip().lower().rstrip(".").encode("idna").decode("ascii")

@@ -22,8 +22,12 @@ class TestSettings:
 class TestNormalizeDomain:
     @pytest.mark.parametrize(
         ("raw", "expected"),
-        [(" BikeFitting.COM. ", "bikefitting.com"), ("a.io", "a.io")],
-        ids=["messy", "clean"],
+        [
+            (" BikeFitting.COM. ", "bikefitting.com"),
+            ("a.io", "a.io"),
+            ("Bücher.de", "xn--bcher-kva.de"),
+        ],
+        ids=["messy", "clean", "idn"],
     )
     def test_normalizes(self, raw, expected):
         assert normalize_domain(raw) == expected

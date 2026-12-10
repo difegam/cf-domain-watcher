@@ -37,11 +37,15 @@ class TestCli:
         _FakeWatcher.captured = []
         monkeypatch.setattr(cli, "Watcher", _FakeWatcher)
         monkeypatch.setattr(cli, "make_registrar", lambda _settings: object())
-        result = cli.app(["watch", " BikeFitting.com ", "--no-dry-run", "--max-price", "9"])
+        monkeypatch.setattr(cli, "_idle", lambda: _FakeWatcher.captured.append("idle"))
+        result = cli.app(
+            ["watch", " BikeFitting.com ", "bikefitting.com", "--no-dry-run", "--max-price", "9"]
+        )
         settings, _rdap = _FakeWatcher.captured[0]
         assert settings.dry_run is False
         assert settings.max_price == Decimal("9")
         assert _FakeWatcher.captured[1] == ["bikefitting.com"]
+        assert _FakeWatcher.captured[2] == "idle"
         assert result == 0
 
     def test_missing_settings_exit_code_2(self, monkeypatch, capsys):

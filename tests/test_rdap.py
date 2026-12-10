@@ -52,3 +52,13 @@ class TestFetchRdap:
         http, _ = _client(503, {})
         with pytest.raises(httpx.HTTPError):
             fetch_rdap("bikefitting.com", http)
+
+    def test_naive_expiry_is_utc_and_null_status_is_empty(self):
+        payload = {
+            "status": None,
+            "events": [{"eventAction": "expiration", "eventDate": "2026-12-14T13:39:26"}],
+        }
+        http, _ = _client(200, payload)
+        info = fetch_rdap("bikefitting.com", http)
+        assert info.status == []
+        assert info.expires_at == datetime(2026, 12, 14, 13, 39, 26, tzinfo=UTC)

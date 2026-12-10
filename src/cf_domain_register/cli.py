@@ -6,6 +6,7 @@ Exports ``app`` and ``main``.
 import functools
 import logging
 import sys
+import time
 from decimal import Decimal
 from typing import Final
 
@@ -26,6 +27,7 @@ _HTTP_TIMEOUT_SECONDS: Final = 20.0
 _USER_AGENT: Final = "cf-domain-register"
 _EXIT_CONFIG: Final = 2
 _EXIT_INTERRUPTED: Final = 130
+_IDLE_SECONDS: Final = 86400
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +119,7 @@ def watch(
         )
         try:
             watcher.run(names)
+            _idle()
         except KeyboardInterrupt:
             return _EXIT_INTERRUPTED
     return 0
@@ -145,10 +148,21 @@ def _load_settings() -> Settings | None:
 
 
 def _domain_names(domains: tuple[str, ...]) -> list[str]:
-    names = [normalize_domain(d) for d in domains if d.strip()]
+    try:
+        names = list(dict.fromkeys(normalize_domain(d) for d in domains if d.strip()))
+    except UnicodeError as e:
+        print(f"Invalid domain name: {e}", file=sys.stderr)
+        return []
     if not names:
         print("Give at least one domain, e.g. bikefitting.com", file=sys.stderr)
     return names
+
+
+def _idle() -> None:
+    """Stay alive after every domain is finished so a container restart policy can't retry."""
+    logger.warning("all domains finished; idling. Stop the process or container when done.")
+    while True:
+        time.sleep(_IDLE_SECONDS)
 
 
 def _http_client() -> httpx.Client:
