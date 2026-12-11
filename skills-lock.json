@@ -1,0 +1,33 @@
+{
+  "skills": {
+    "docker-build-strategies": {
+      "commit": "26e3d50ae89aa12111519455a5e01de4481fa5ab",
+      "computedHash": "0b6b2ea39f0899c4f45aaf79f2e37c33fd54ae57d0529f2b0c1a7bf0ae799ccb",
+      "skillPath": "skills/docker-build-strategies/SKILL.md",
+      "source": "docker/skills",
+      "sourceType": "github"
+    },
+    "docker-compose-patterns": {
+      "commit": "26e3d50ae89aa12111519455a5e01de4481fa5ab",
+      "computedHash": "9cf1a77802ad89ca8f63c644663dd9fd14746ddec24d3c95bd289649dda2bf96",
+      "skillPath": "skills/docker-compose-patterns/SKILL.md",
+      "source": "docker/skills",
+      "sourceType": "github"
+    },
+    "docker-destructive-guardrails": {
+      "commit": "26e3d50ae89aa12111519455a5e01de4481fa5ab",
+      "computedHash": "3a5445d2104a05d8f57b5f9fa7274e83c4e3c84571b7ff8aeecad304afeef016",
+      "skillPath": "skills/docker-destructive-guardrails/SKILL.md",
+      "source": "docker/skills",
+      "sourceType": "github"
+    },
+    "pydantic": {
+      "commit": "98f591c0886eb11df0bdd57804419e11439efc93",
+      "computedHash": "434540e43897b5ad8db567d7a77bd71ec0522e10134aaa23941050ca7ff7e1e7",
+      "skillPath": "skills/pydantic/SKILL.md",
+      "source": "pydantic/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

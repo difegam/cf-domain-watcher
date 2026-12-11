@@ -1,0 +1,46 @@
+# Secrets: never bake credentials into an image (compose passes them at run time)
+.env
+.env.*
+!.env.example
+
+# VCS and local agent files
+.git
+.gitignore
+.github
+.claude
+.superpowers
+
+# Python and tool caches
+.venv
+venv
+**/__pycache__
+**/*.py[cod]
+*.egg-info
+build
+dist
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.pyrefly
+.tox
+.nox
+.hypothesis
+.coverage
+.coverage.*
+htmlcov
+coverage.xml
+
+# Not needed to run the app
+tests
+docs
+*.log
+.idea
+.vscode
+.DS_Store
+
+# Docker files themselves
+Dockerfile
+compose.yaml
+compose.secrets.yaml
+secrets
+.dockerignore

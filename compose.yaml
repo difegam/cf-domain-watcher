@@ -1,0 +1,41 @@
+services:
+  watcher:
+    build:
+      context: .
+      target: runtime
+    image: cf-domain-watcher:local
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Domains to watch, separated by commas, e.g. example.org,example.io
+      CFDW_DOMAINS: ${CFDW_DOMAINS:?set CFDW_DOMAINS, e.g. example.org,example.io}
+      # Cloudflare API token (Account > Registrar Domains > Edit). Leave blank to keep it out of the
+      # environment and use a Docker secret instead: docker compose -f compose.yaml -f compose.secrets.yaml up
+      CFDW_CF_API_TOKEN: ${CFDW_CF_API_TOKEN:-}
+      CFDW_CF_ACCOUNT_ID: ${CFDW_CF_ACCOUNT_ID:-}
+      # Never pay more than this for the first year (in CFDW_CURRENCY, default USD).
+      CFDW_MAX_PRICE: ${CFDW_MAX_PRICE:-}
+      # Optional dead-man's switch (Healthchecks.io or Uptime Kuma push URL), pinged after every check.
+      CFDW_HEALTHCHECK_URL: ${CFDW_HEALTHCHECK_URL:-}
+      # Stays true until you deliberately arm the watcher; registrations are non-refundable.
+      CFDW_DRY_RUN: ${CFDW_DRY_RUN:-true}
+    # CFDW_MODE: "monitor" (alerts only, no Cloudflare needed) or "watch" (alerts + buy).
+    command: ["${CFDW_MODE:-monitor}"]
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s # time to send the "watcher stopped" alert on SIGTERM
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
