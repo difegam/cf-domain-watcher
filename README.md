@@ -10,7 +10,7 @@ The project has two modes:
 - `watch` also checks Cloudflare availability and can register domains automatically. It requires
   an account, API token, payment method, registrant contact and a first-year price limit.
 
-## Highlights
+## ✨ Highlights
 
 - **Comprehensive registry coverage:** RDAP is tried first. WHOIS is used as a fallback for TLDs
   without RDAP, and a WHOIS confirmation is required when RDAP reports a drop.
@@ -32,7 +32,7 @@ The project has two modes:
 > API is in beta and cannot register premium domains or every TLD. Use `dry run` until you have
 > verified the account, payment method and budget.
 
-## Quick Start
+## 🚀 Quick Start
 
 ### Monitor without Cloudflare
 
@@ -91,7 +91,7 @@ uv run cf-domain-watcher watch example.com --no-dry-run --max-price 15
 
 The purchase is final. Read the budget and Cloudflare setup warnings before using `--no-dry-run`.
 
-## Docker Compose
+## 🐳 Docker Compose
 
 The included Compose file uses `CFDW_DOMAINS` for one or more comma-separated domains.
 
@@ -214,7 +214,7 @@ Sources:
 - [Create registration reference](https://developers.cloudflare.com/api/resources/registrar/subresources/registrations/methods/create/)
 - [Find account and zone IDs](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/)
 
-## Registry and Polling Behavior
+## 🔍 Registry and Polling Behavior
 
 The polling interval adapts to the registry lifecycle:
 
@@ -258,7 +258,7 @@ registrar backorder or auction service can improve the odds, but it does not gua
 If the domain is yours, recover it through the current registrar during grace or redemption
 instead of waiting for deletion.
 
-## Alerts
+## 🔔 Alerts
 
 | Event | Subject or state | Urgent |
 | --- | --- | --- |
@@ -287,7 +287,7 @@ Use any combination of channels:
 
 `CFDW_EMAIL_TO` accepts comma-separated addresses.
 
-## Configuration
+## ⚙️ Configuration
 
 Every setting can come from command-line arguments, environment variables or `.env`. Empty values
 in `.env` are treated as unset.
@@ -329,7 +329,7 @@ Setting precedence is:
 The supported file-backed fields are `CFDW_CF_API_TOKEN_FILE`, `CFDW_SMTP_PASSWORD_FILE`,
 `CFDW_RESEND_API_KEY_FILE` and `CFDW_NOTIFY_URL_FILE`.
 
-## Docker Secrets
+## 🔐 Docker Secrets
 
 To keep the Cloudflare token out of `.env`, the environment and `docker inspect`, use the included
 secret Compose overlay:
@@ -356,7 +356,7 @@ The `secrets/` directory is ignored by Git and Docker. Outside Docker, set the c
 Trailing whitespace is stripped from file-backed values. Empty or unreadable secret files cause
 configuration to fail explicitly.
 
-## CLI Usage
+## 💻 CLI Usage
 
 ```bash
 uv sync
@@ -386,7 +386,7 @@ to buy again.
 `CFDW_MAX_PRICE` applies only to the first-year price. When `CFDW_YEARS` is greater than 1, later
 years use the renewal price.
 
-## Troubleshooting
+## 🩺 Troubleshooting
 
 ### Authentication errors
 
@@ -432,7 +432,7 @@ Check that:
 Use `docker compose logs` and `docker compose config` to inspect startup and resolved configuration
 before changing application settings.
 
-## Releases
+## 📦 Releases
 
 Stable tags in the form `vMAJOR.MINOR.PATCH` trigger the release workflow. The tag must match the
 version in `pyproject.toml`; pre-release and mismatched tags are rejected. CI, the Python
@@ -464,7 +464,7 @@ PyPI releases cannot be replaced. If only one publication succeeds, inspect both
 the workflow logs before retrying. Publishing or rerunning an older release can move `latest` to
 that older image.
 
-## Development
+## 🛠️ Development
 
 The project uses Python 3.14, [`uv`](https://docs.astral.sh/uv/),
 [`ruff`](https://docs.astral.sh/ruff/), [`ty`](https://docs.astral.sh/ty/), `pytest` and
