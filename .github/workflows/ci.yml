@@ -3,7 +3,6 @@ name: CI
 on:
   push:
     branches: [main, "release/**"]
-    tags: ["v*"]
     paths-ignore:
       - "README.md"
       - "docs/**"
@@ -13,6 +12,7 @@ on:
       - "README.md"
       - "docs/**"
       - "*.md"
+  workflow_call:
 
 permissions:
   contents: read

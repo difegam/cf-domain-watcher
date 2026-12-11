@@ -432,6 +432,38 @@ Check that:
 Use `docker compose logs` and `docker compose config` to inspect startup and resolved configuration
 before changing application settings.
 
+## Releases
+
+Stable tags in the form `vMAJOR.MINOR.PATCH` trigger the release workflow. The tag must match the
+version in `pyproject.toml`; pre-release and mismatched tags are rejected. CI, the Python
+distribution smoke tests and native amd64/arm64 image smoke tests must all pass before publishing.
+The workflow publishes the wheel and source distribution to PyPI, and the multi-platform image as
+`ghcr.io/difegam/cf-domain-watcher:vMAJOR.MINOR.PATCH` and `:latest`. It does not create a GitHub
+Release.
+
+Before the first release:
+
+1. Create a GitHub Actions environment named `pypi` and configure any desired deployment
+   protections.
+2. In PyPI, add a [pending trusted publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
+   for project `cf-domain-watcher`, owner `difegam`, repository `cf-domain-watcher`, workflow
+   `release.yml` and environment `pypi`. A pending publisher does not reserve the project name.
+   If the project already exists, configure a trusted publisher on that project instead.
+3. After the first GHCR publication, make the package public in its GitHub package settings and
+   verify that this repository has access. New GHCR packages are private by default.
+
+Commit the version and lock-file changes before creating a matching tag. For example, for version
+`0.1.0` on the intended release commit:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+PyPI releases cannot be replaced. If only one publication succeeds, inspect both registries and
+the workflow logs before retrying. Publishing or rerunning an older release can move `latest` to
+that older image.
+
 ## Development
 
 The project uses Python 3.14, [`uv`](https://docs.astral.sh/uv/),
