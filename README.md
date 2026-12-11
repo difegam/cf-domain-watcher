@@ -1,5 +1,10 @@
 # cf-domain-watcher
 
+[![PyPI](https://img.shields.io/pypi/v/cf-domain-watcher)](https://pypi.org/project/cf-domain-watcher/)
+[![Python 3.14+](https://img.shields.io/badge/python-3.14%2B-blue)](https://pypi.org/project/cf-domain-watcher/)
+[![CI](https://github.com/difegam/cf-domain-watcher/actions/workflows/ci.yml/badge.svg)](https://github.com/difegam/cf-domain-watcher/actions/workflows/ci.yml)
+[![MIT licence](https://img.shields.io/badge/license-MIT-yellow)](https://github.com/difegam/cf-domain-watcher/blob/main/LICENSE)
+
 Monitor domain availability through RDAP and WHOIS, receive alerts when registry state changes,
 and optionally register an available domain through the Cloudflare Registrar API.
 
@@ -439,7 +444,7 @@ version in `pyproject.toml`; pre-release and mismatched tags are rejected. CI, t
 distribution smoke tests and native amd64/arm64 image smoke tests must all pass before publishing.
 The workflow publishes the wheel and source distribution to PyPI, and the multi-platform image as
 `ghcr.io/difegam/cf-domain-watcher:vMAJOR.MINOR.PATCH` and `:latest`. It does not create a GitHub
-Release.
+Release. Notable changes are listed in the [changelog](https://github.com/difegam/cf-domain-watcher/blob/main/CHANGELOG.md).
 
 Before the first release:
 
@@ -494,3 +499,7 @@ uv run ty check
 uv run pytest
 uv run prek run --all-files
 ```
+
+## 📄 License
+
+Released under the [MIT License](https://github.com/difegam/cf-domain-watcher/blob/main/LICENSE).

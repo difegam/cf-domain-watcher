@@ -3,6 +3,8 @@ name = "cf-domain-watcher"
 version = "0.1.0"
 description = "Watch a domain and register it through the Cloudflare Registrar API when it becomes available"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Diego Gamboa", email = "difegam3@gmail.com" }]
 requires-python = ">=3.14"
 dependencies = [
